@@ -42,6 +42,8 @@ import os
 # others
 import collections
 import functools
+import operator
+import pickle
 # import pycorearray
 import pycorearray
 # import c library
@@ -51,8 +53,8 @@ import pyseqarray.ccall as cc
 ## export version number
 __version__ = '0.2.0.dev0'
 
-__all__ = ['SeqArrayFile', 'VarData', 'SeqFilter', 'open', 'example_path',
-	'system']
+__all__ = ['SeqArrayFile', 'SeqUnitList', 'VarData', 'SeqFilter', 'open',
+	'example_path', 'system']
 
 
 
@@ -309,11 +311,38 @@ def _combine(results, combine):
 			return None
 		if isinstance(v[0], list):
 			return [ x for r in v for x in r ]
-		return np.concatenate(v)
+		# a scalar is an array with one element
+		return np.concatenate([ np.atleast_1d(x) for x in v ])
 	elif callable(combine):
 		return functools.reduce(combine, results)
 	raise ValueError("'combine' should be None, 'list', 'concat', 'none' "
 		"or a function.")
+
+
+def _pair(x):
+	# a threshold, or a pair of thresholds; None or NaN for no threshold
+	if x is None: return (None, None)
+	v = list(np.asarray(x, dtype=object).reshape(-1))
+	if len(v) < 1 or len(v) > 2:
+		raise ValueError('a threshold should be a number or a pair of numbers.')
+	v = [ None if (k is None or k != k) else k for k in v ]
+	return (v[0], v[1] if len(v) > 1 else None)
+
+
+def _select_cond(v, maf, mac, missing_rate):
+	# the variants satisfying the conditions, v: the minor allele frequencies,
+	#   counts and missing rates; a missing MAF or MAC is not selected
+	maf = _pair(maf); mac = _pair(mac); miss = _pair(missing_rate)
+	if miss[1] is not None:
+		raise ValueError("'missing_rate' should be a number.")
+	sel = np.ones(len(v['af']), dtype=np.bool_)
+	with np.errstate(invalid='ignore'):
+		if mac[0] is not None: sel &= (mac[0] <= v['ac']) & (v['ac'] >= 0)
+		if mac[1] is not None: sel &= (v['ac'] < mac[1]) & (v['ac'] >= 0)
+		if maf[0] is not None: sel &= (maf[0] <= v['af'])
+		if maf[1] is not None: sel &= (v['af'] < maf[1])
+		if miss[0] is not None: sel &= (v['miss'] <= miss[0])
+	return sel
 
 
 def _parallel_worker(filename, sample_bits, variant_bits, split, index, ncpu,
@@ -426,6 +455,279 @@ def _fc_af_ac_miss(f, minor, alt):
 	cc.FC_AF_AC_MISS_Init(m3, f._ploidy(), minor, alt)
 	f._apply(nm, cc.FC_AF_AC_MISS_Geno if gv else cc.FC_AF_AC_MISS_DS)
 	return m3
+
+
+
+# ===========================================================================
+
+def _unit_index(x):
+	# the variant indices of a unit: an array of int32 without negative values
+	a = np.asarray(x)
+	if a.ndim == 0:
+		a = a.reshape(1)
+	if a.ndim != 1:
+		raise ValueError('the variant indices should be one-dimensional.')
+	if a.size == 0:
+		return np.empty(0, dtype=np.int32)
+	if a.dtype.kind not in 'iu':
+		raise TypeError('the variant indices should be integers.')
+	if a.max() > 2147483647:
+		raise ValueError('the variant indices are out of range.')
+	return a[a >= 0].astype(np.int32)
+
+
+def _unit_desp(desp, n):
+	# the columns of the description: a dict of one-dimensional arrays
+	if desp is None:
+		return { 'id': np.arange(n, dtype=np.int32) }
+	rv = {}
+	for nm in desp.keys():    # a dict or pandas.DataFrame
+		v = np.asarray(desp[nm])
+		if v.dtype.kind == 'U':
+			v = v.astype(object)
+		if v.ndim != 1 or len(v) != n:
+			raise ValueError("'%s' in 'desp' should be one-dimensional with "
+				"the length of the units (%d)." % (nm, n))
+		rv[nm] = v
+	return rv
+
+
+class SeqUnitList:
+	"""
+	A list of variant units
+
+	A unit is a set of variants, e.g., the variants in a sliding window or in
+	a gene, and the units can be overlapping.
+
+	Parameters
+	----------
+	index : list of array_like
+		the indices of variants in the file for each unit, starting from 0; a
+		negative index is ignored, e.g., -1 in the indices returned by
+		`SeqArrayFile.set_filter_pos(ret_idx=True)` for no match
+	desp : dict or pandas.DataFrame
+		the columns describing the units, each column has the length of
+		`index`; if None, a column 'id' of 0, 1, 2, ... is used
+
+	Attributes
+	----------
+	index : list of ndarray
+		the indices of variants (int32) for each unit
+	desp : dict of ndarray
+		the columns describing the units, it can be converted to a data frame
+		by `pandas.DataFrame(units.desp)`
+
+	See Also
+	--------
+	SeqArrayFile.unit_sliding_windows : create units via sliding windows
+	SeqArrayFile.unit_filter_cond : filter the variants in the units
+	SeqArrayFile.unit_apply : apply a function to each unit
+
+	Examples
+	--------
+	>>> units = ps.SeqUnitList([range(0, 10), [20, 21, 22]],
+	...     {'gene': ['g1', 'g2']})
+	>>> units
+	<SeqUnitList: 2 units (gene)>
+	>>> units.index[1]
+	array([20, 21, 22], dtype=int32)
+	>>> units.desp['gene']
+	array(['g1', 'g2'], dtype=object)
+	"""
+
+	def __init__(self, index, desp=None):
+		self.index = [ _unit_index(x) for x in index ]
+		self.desp = _unit_desp(desp, len(self.index))
+
+	def __len__(self):
+		return len(self.index)
+
+	def __repr__(self):
+		n = len(self.index)
+		return '<SeqUnitList: %d unit%s (%s)>' % (n, '' if n == 1 else 's',
+			', '.join(str(s) for s in self.desp))
+
+	def __getitem__(self, i):
+		return self.subset(i)
+
+	def subset(self, i):
+		"""Get a subset of units
+
+		`units[i]` is the same as `units.subset(i)`.
+
+		Parameters
+		----------
+		i : int, slice or array_like
+			the indices of units starting from 0, or an array of bool
+
+		Returns
+		-------
+		SeqUnitList
+
+		Examples
+		--------
+		>>> units = ps.SeqUnitList([[0, 1], [2], [3, 4, 5]])
+		>>> units.subset([2, 0]).desp
+		{'id': array([2, 0], dtype=int32)}
+		>>> len(units[1:])
+		2
+		"""
+		n = len(self.index)
+		sel = _as_selection(i, n, 'i')
+		if sel.dtype.kind == 'b':
+			if len(sel) != n:
+				raise ValueError("'i' should be an array of bool with the "
+					"length %d." % n)
+			sel = np.flatnonzero(sel)
+		else:
+			sel = sel - 1
+		return SeqUnitList([ self.index[k] for k in sel ],
+			{ nm: v[sel] for nm, v in self.desp.items() })
+
+	def merge(self, *units):
+		"""Merge with other lists of units
+
+		Parameters
+		----------
+		*units : SeqUnitList
+			the lists of units appended to this one, with the same columns in
+			`desp`
+
+		Returns
+		-------
+		SeqUnitList
+
+		Examples
+		--------
+		>>> u1 = ps.SeqUnitList([[0, 1], [2]], {'gene': ['g1', 'g2']})
+		>>> u2 = ps.SeqUnitList([[3, 4, 5]], {'gene': ['g3']})
+		>>> u1.merge(u2).desp
+		{'gene': array(['g1', 'g2', 'g3'], dtype=object)}
+		"""
+		lst = [ self ] + list(units)
+		for u in lst:
+			_check_units(u)
+			if set(u.desp) != set(self.desp):
+				raise ValueError("the columns of 'desp' should be the same.")
+		return SeqUnitList([ x for u in lst for x in u.index ],
+			{ nm: np.concatenate([ u.desp[nm] for u in lst ])
+				for nm in self.desp })
+
+	def set_diff(self, other, by=None, drop=True):
+		"""Remove the variants of other units
+
+		Parameters
+		----------
+		other : SeqUnitList
+			the units whose variants are removed
+		by : str
+			if None, the variants in any unit of `other` are removed from all
+			units; otherwise a column name in `desp`: only the variants in the
+			units of `other` with the same value are removed, e.g., the same
+			gene
+		drop : bool
+			if True, remove the units without any variant
+
+		Returns
+		-------
+		SeqUnitList
+
+		Examples
+		--------
+		>>> u1 = ps.SeqUnitList([[0, 1, 2], [3, 4]], {'gene': ['g1', 'g2']})
+		>>> u2 = ps.SeqUnitList([[1, 3], [4]], {'gene': ['g1', 'g2']})
+		>>> u1.set_diff(u2).index
+		[array([0, 2], dtype=int32)]
+		>>> u1.set_diff(u2, by='gene').index
+		[array([0, 2], dtype=int32), array([3], dtype=int32)]
+		"""
+		_check_units(other)
+		if by is None:
+			v = np.unique(np.concatenate(other.index)) if other.index else []
+			idx = [ x[~np.isin(x, v)] for x in self.index ]
+		else:
+			for u in (self, other):
+				if by not in u.desp:
+					raise ValueError("No column '%s' in 'desp'." % by)
+			d = {}
+			for k, x in zip(other.desp[by].tolist(), other.index):
+				d.setdefault(k, []).append(x)
+			idx = [ x[~np.isin(x, np.concatenate(d[k]))] if k in d else x
+				for k, x in zip(self.desp[by].tolist(), self.index) ]
+		rv = SeqUnitList(idx, self.desp)
+		if drop:
+			rv = rv.subset(np.array([ len(x) > 0 for x in idx ], dtype=np.bool_))
+		return rv
+
+	def summary(self):
+		"""Summary of the units
+
+		Returns
+		-------
+		dict : 'num_unit' - the number of units; 'num_variant' - the number of
+		distinct variants; 'avg', 'median', 'min', 'max' and 'sd' - the number
+		of variants in a unit
+
+		Examples
+		--------
+		>>> v = ps.SeqUnitList([[0, 1, 2], [2, 3, 4, 5, 6]]).summary()
+		>>> (v['num_unit'], v['num_variant'], v['avg'], v['max'])
+		(2, 7, 4.0, 5)
+		"""
+		n = len(self.index)
+		m = np.array([ len(x) for x in self.index ], dtype=np.int64)
+		return { 'num_unit': n,
+			'num_variant': len(np.unique(np.concatenate(self.index))) if n else 0,
+			'avg': float(np.mean(m)) if n else float('nan'),
+			'median': float(np.median(m)) if n else float('nan'),
+			'min': int(m.min()) if n else None,
+			'max': int(m.max()) if n else None,
+			'sd': float(np.std(m, ddof=1)) if n > 1 else float('nan') }
+
+
+def _check_units(units):
+	if not isinstance(units, SeqUnitList):
+		raise TypeError('SeqUnitList is required for the variant units.')
+
+
+def _unit_block(f, index, param, fun, args, progress=None):
+	# call fun for each unit, the filter of variants is changed
+	var_name, pad_na, to_list, keep = param
+	id = f.fileid
+	rv = []
+	for ii in index:
+		cc.SEQ_SetSpaceVariant2(id, ii + 1, False, True, False)
+		v = fun(f.get_data(var_name, pad_na, to_list), *args)
+		if keep:
+			rv.append(v)
+		if progress is not None:
+			cc.SEQ_ProgressAdd(progress, 1)
+	return rv
+
+
+# the state of a child process for SeqArrayFile.unit_apply()
+_unit_state = None
+
+def _unit_init(*state):
+	global _unit_state
+	_unit_state = { 'init': state, 'file': None }
+
+def _unit_worker(index):
+	# run in a child process: the file is opened once, an exception is raised
+	#   in the parent process
+	st = _unit_state
+	filename, sample_bits, param, pkl = st['init']
+	if st['file'] is None:
+		st['fun'] = pickle.loads(pkl)
+		f = SeqArrayFile()
+		f.open(filename, True, True)
+		st['file'] = f
+		if sample_bits is not None:
+			s = np.unpackbits(sample_bits, count=f._dim()[1]).astype(np.bool_)
+			cc.SEQ_SetSpaceSample2(f.fileid, s, False, False, False)
+		cc.SEQ_ClearVarMap(f.fileid)
+	fun, args = st['fun']
+	return _unit_block(st['file'], index, param, fun, args)
 
 
 
@@ -1075,31 +1377,13 @@ class SeqArrayFile(pycorearray.gdsfile):
 		3946
 		>>> f.close()
 		"""
-		def pair(x):
-			if x is None: return (None, None)
-			v = list(np.asarray(x, dtype=object).reshape(-1))
-			if len(v) < 1 or len(v) > 2:
-				raise ValueError('a threshold should be a number or a pair '
-					'of numbers.')
-			v = [ None if (k is None or k != k) else k for k in v ]
-			return (v[0], v[1] if len(v) > 1 else None)
-
-		maf = pair(maf); mac = pair(mac)
-		if missing_rate is not None and missing_rate != missing_rate:
-			missing_rate = None
-		if maf == (None, None) and mac == (None, None) and \
-				missing_rate is None:
+		if _pair(maf) == (None, None) and _pair(mac) == (None, None) and \
+				_pair(missing_rate) == (None, None):
 			if verbose:
 				print('No action in the filter of MAF, MAC and missing rate.')
 			return None
 		v = self.af_ac_missing(minor=True, parallel=parallel)
-		with np.errstate(invalid='ignore'):
-			sel = np.ones(len(v['af']), dtype=np.bool_)
-			if mac[0] is not None: sel &= (mac[0] <= v['ac'])
-			if mac[1] is not None: sel &= (v['ac'] < mac[1]) & (v['ac'] >= 0)
-			if maf[0] is not None: sel &= (maf[0] <= v['af'])
-			if maf[1] is not None: sel &= (v['af'] < maf[1])
-			if missing_rate is not None: sel &= (v['miss'] <= missing_rate)
+		sel = _select_cond(v, maf, mac, missing_rate)
 		cc.SEQ_SetSpaceVariant2(self.fileid, sel, True, False, bool(verbose))
 		return None
 
@@ -1756,3 +2040,282 @@ class SeqArrayFile(pycorearray.gdsfile):
 			n = self._seldim()[1]
 			rv['ns'] = np.round(n * (1 - rv['miss'])).astype(np.int32)
 		return rv
+
+
+	# ---- variant units
+
+	def unit_sliding_windows(self, win_size=5000, win_shift=2500, win_start=0,
+			dup_rm=True, verbose=False):
+		"""Variant units via sliding windows
+
+		Generate the units of the selected variants via sliding windows on
+		each chromosome according to the positions.
+
+		Parameters
+		----------
+		win_size : int
+			the window size in base pairs
+		win_shift : int
+			the shift of the sliding window in base pairs
+		win_start : int
+			the start position of the first window in base pairs
+		dup_rm : bool
+			if True, remove the windows without any variant, and the windows
+			with the same variants as the previous one
+		verbose : bool
+			if True, show the number of units
+
+		Returns
+		-------
+		SeqUnitList : the columns of `desp` are 'chr', 'start' and 'end'
+		(inclusive)
+
+		See Also
+		--------
+		unit_filter_cond : filter the variants in the units
+		unit_apply : apply a function to each unit
+
+		Examples
+		--------
+		>>> f = ps.open(ps.example_path('1KG_phase1_release_v3_chr22.gds'))
+		>>> units = f.unit_sliding_windows(win_size=100000, win_shift=50000)
+		>>> units
+		<SeqUnitList: 702 units (chr, start, end)>
+		>>> units.desp['start'][:3]
+		array([16000000, 16050000, 16100000], dtype=int32)
+		>>> units.index[0]
+		array([0, 1, 2, 3, 4, 5], dtype=int32)
+		>>> f.close()
+		"""
+		win_size = operator.index(win_size)
+		win_shift = operator.index(win_shift)
+		win_start = operator.index(win_start)
+		for v, nm in ((win_size, 'win_size'), (win_shift, 'win_shift')):
+			if v <= 0 or v > 2147483647:
+				raise ValueError("'%s' should be a positive integer." % nm)
+		if abs(win_start) > 2147483647:
+			raise ValueError("'win_start' is out of range.")
+		# the runs of chromosomes, and the runs could have the same chromosome
+		val, length = self.get_data('$chromosome')
+		runs = {}; st = 0
+		for c, m in zip(val.tolist(), length.tolist()):
+			runs.setdefault(c, []).append(slice(st, st + m))
+			st += m
+		pos = self.get_data('position')
+		idx = self.get_data('$variant_index')
+		desp = [ [], [], [] ]
+		index = []
+		for c, rg in runs.items():
+			p = np.concatenate([ pos[s] for s in rg ])
+			ii = np.concatenate([ idx[s] for s in rg ])
+			if np.any(p[1:] < p[:-1]):
+				o = np.argsort(p, kind='stable')
+				p = p[o]; ii = ii[o]
+			start, lst = cc.SEQ_Unit_SlidingWindows(p, ii, win_size, win_shift,
+				win_start, bool(dup_rm))
+			end = start.astype(np.int64) + (win_size - 1)
+			if len(end) == 0 or end.max() <= 2147483647:
+				end = end.astype(np.int32)
+			desp[0].append(np.full(len(start), c, dtype=object))
+			desp[1].append(start)
+			desp[2].append(end)
+			index.extend(lst)
+			if verbose:
+				print('Chromosome %s, # of units: %d' % (c, len(start)))
+		if verbose:
+			print('# of units in total: %d' % len(index))
+		tp = (object, np.int32, np.int32)
+		return SeqUnitList(index, { nm: np.concatenate(v) if v else
+			np.empty(0, dtype=t)
+			for nm, v, t in zip(('chr', 'start', 'end'), desp, tp) })
+
+	def unit_filter_cond(self, units, maf=None, mac=1, missing_rate=None,
+			min_size=1, parallel=None, verbose=False):
+		"""Filter the variants in the units by MAF, MAC and missing rates
+
+		Remove the variants from the units according to the minor allele
+		frequencies, the minor allele counts and the missing rates, which are
+		calculated from the selected samples. The current filter of variants
+		is not used, and it is not changed.
+
+		Parameters
+		----------
+		units : SeqUnitList
+			the variant units
+		maf : float or (float, float)
+			a threshold `maf <= MAF`, or `maf[0] <= MAF < maf[1]`; None for
+			no filter
+		mac : int or (int, int)
+			a threshold `mac <= MAC`, or `mac[0] <= MAC < mac[1]`; None for
+			no filter
+		missing_rate : float
+			a threshold `missing rate <= missing_rate`; None for no filter
+		min_size : int
+			the minimum number of variants in a unit, the units with fewer
+			variants are removed
+		parallel : int
+			the number of processes, see `parallel()`
+		verbose : bool
+			if True, show the numbers of excluded variants and units
+
+		Returns
+		-------
+		SeqUnitList
+
+		See Also
+		--------
+		set_filter_cond : set a filter of variants by MAF, MAC and missing rates
+		unit_apply : apply a function to each unit
+
+		Examples
+		--------
+		>>> f = ps.open(ps.example_path('1KG_phase1_release_v3_chr22.gds'))
+		>>> units = f.unit_sliding_windows(win_size=100000, win_shift=50000)
+		>>> rare = f.unit_filter_cond(units, maf=(0, 0.01))
+		>>> (units.summary()['num_variant'], rare.summary()['num_variant'])
+		(19773, 12623)
+		>>> f.close()
+		"""
+		_check_units(units)
+		self._check_unit_index(units)
+		id = self.fileid
+		sel = np.zeros(self._dim()[2], dtype=np.bool_)
+		for x in units.index: sel[x] = True
+		n = np.count_nonzero(sel)
+		if n > 0:
+			cc.SEQ_FilterPushLast(id)
+			try:
+				cc.SEQ_SetSpaceVariant2(id, sel, False, False, False)
+				v = self.af_ac_missing(minor=True, parallel=parallel)
+			finally:
+				cc.SEQ_FilterPop(id)
+			sel[sel] = _select_cond(v, maf, mac, missing_rate)
+		idx = [ x[sel[x]] for x in units.index ]
+		rv = SeqUnitList(idx, units.desp)
+		flag = np.array([ len(x) >= min_size for x in idx ], dtype=np.bool_)
+		if not flag.all():
+			rv = rv.subset(flag)
+		if verbose:
+			print('# of excluded variants: %d' % (n - np.count_nonzero(sel)))
+			print('# of removed units: %d' % (len(units) - len(rv)))
+		return rv
+
+	def _check_unit_index(self, units):
+		n = self._dim()[2]
+		for i, x in enumerate(units.index):
+			if len(x) > 0 and (x.max() >= n or x.min() < 0):
+				raise IndexError('the variant indices of units.index[%d] are '
+					'out of range.' % i)
+
+	def unit_apply(self, units, var_name, fun, *args, as_is='none',
+			parallel=None, bl_size=256, pad_na=True, to_list=False,
+			progress=False, mp_context=None):
+		"""Apply a function to each variant unit
+
+		Call a function with the data of each unit, where the data are the same
+		as `get_data()` with the selected samples and the variants in the unit.
+		The current filter of variants is not used, and it is not changed.
+
+		Parameters
+		----------
+		units : SeqUnitList
+			the variant units
+		var_name : str or list of str
+			the variable name(s), see `get_data()`
+		fun : callable
+			`fun(x, *args)`; x is the data of a unit, or a dict of the variable
+			names if `var_name` is a list. The variants in x are in the order
+			of the file. With multiple processes, `fun` and `args` should be
+			picklable, e.g., `fun` is defined at the top level of a module
+		*args
+			the additional arguments passed to `fun`
+		as_is : {'none', 'list', 'concat'}
+			the returned value: 'none' - nothing; 'list' - a list of the
+			values returned from `fun`; 'concat' - the values (scalars or
+			arrays) are concatenated to an array
+		parallel : int
+			the number of processes
+		bl_size : int
+			the number of units in a block for load balancing: a process works
+			on the next block when it completes a block
+		pad_na : bool
+			see `get_data()`
+		to_list : bool
+			see `get_data()`
+		progress : bool
+			if True, show the progress information
+		mp_context : str or multiprocessing context
+			how to start a process, see `parallel()`
+
+		Returns
+		-------
+		None, a list or an ndarray according to `as_is`
+
+		See Also
+		--------
+		unit_sliding_windows : create units via sliding windows
+		block_apply : apply a function over the blocks of variants
+
+		Examples
+		--------
+		>>> f = ps.open(ps.example_path('1KG_phase1_release_v3_chr22.gds'))
+		>>> units = f.unit_sliding_windows(win_size=100000, win_shift=50000)
+		>>> f.unit_apply(units[:4], 'genotype', lambda x: x.shape[0],
+		...     as_is='concat')
+		array([6, 7, 3, 8])
+
+		The number of alternative alleles in a window for each sample:
+
+		>>> v = f.unit_apply(units[:50], '$dosage_alt', lambda x: x.sum(axis=0),
+		...     as_is='list')
+		>>> np.array(v).shape
+		(50, 1092)
+		>>> f.close()
+		"""
+		_check_units(units)
+		if as_is not in ('none', 'list', 'concat'):
+			raise ValueError("Invalid 'as_is'.")
+		if bl_size < 1:
+			raise ValueError("'bl_size' should be a positive integer.")
+		self._check_unit_index(units)
+		n = len(units)
+		keep = as_is != 'none'
+		param = (_var_names(var_name), bool(pad_na), bool(to_list), keep)
+		prog = cc.SEQ_Progress(n) if progress else None
+
+		if parallel is None or parallel <= 1 or n <= 1:
+			cc.SEQ_ClearVarMap(self.fileid)
+			cc.SEQ_FilterPushLast(self.fileid)
+			try:
+				rv = _unit_block(self, units.index, param, fun, args, prog)
+			finally:
+				cc.SEQ_FilterPop(self.fileid)
+		else:
+			import concurrent.futures
+			import multiprocessing
+			if mp_context is None or isinstance(mp_context, str):
+				mp_context = multiprocessing.get_context(mp_context)
+			# the blocks of units
+			ncpu = int(parallel); bl_size = int(bl_size)
+			if bl_size * ncpu > n:
+				bl_size = max(n // ncpu, 1)
+			blocks = [ units.index[i:i+bl_size] for i in range(0, n, bl_size) ]
+			# the filter of samples, None if all samples are selected
+			bits = None
+			if self._seldim()[1] != self._dim()[1]:
+				bits = np.packbits(self.get_filter().sample_sel)
+			init = (self.filename, bits, param, pickle.dumps((fun, args)))
+			rv = []
+			with concurrent.futures.ProcessPoolExecutor(
+					max_workers=min(ncpu, len(blocks)), mp_context=mp_context,
+					initializer=_unit_init, initargs=init) as pool:
+				jobs = [ pool.submit(_unit_worker, x) for x in blocks ]
+				try:
+					for j, x in zip(jobs, blocks):
+						rv.extend(j.result())
+						if prog is not None:
+							cc.SEQ_ProgressAdd(prog, len(x))
+				except BaseException:
+					pool.shutdown(wait=False, cancel_futures=True)
+					raise
+		return _combine(rv, as_is)

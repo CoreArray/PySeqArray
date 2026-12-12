@@ -36,6 +36,7 @@ src_fnlst = [ os.path.join('src', fn) for fn in [
 	'vectorization.cpp',
 	'Index.cpp',
 	'ReadByVariant.cpp',
+	'ReadByUnit.cpp',
 	'GetData.cpp',
 	'Methods.cpp',
 	'SeqArray.cpp',

@@ -486,6 +486,77 @@ for (fk in c("ceu", "small"))
 	seqClose(f)
 }
 
+
+## variant units
+
+# store the units without the names
+put_unit <- function(nd, key, u)
+{
+	stopifnot(!anyNA(unlist(u$index)))
+	for (nm in names(u$desp)) put(nd, paste0(key, "@", nm), u$desp[[nm]])
+	put(nd, paste0(key, "@n"), lengths(u$index))
+	put(nd, paste0(key, "@index"), unlist(u$index))
+}
+
+for (fk in c("ceu", "small"))
+{
+	z <- files[[fk]]
+	f <- seqOpen(file.path(z$dir, z$fn))
+	nd <- addfolder.gdsn(gold, paste0(fk, "_unit"))
+	cat("    ", fk, "_unit\n", sep="")
+	dm <- SeqArray:::.dim(f)
+	# NOTE: the second variant of 'small' is excluded, since a missing MAF is
+	#   not handled in seqUnitFilterCond() (SeqArray_1.55.1)
+	ssel <- seq_len(dm[2L]) %% 2L == 1L
+	vsel <- seq_len(dm[3L]) %% 5L != 2L
+	seqSetFilter(f, sample.sel=ssel, variant.sel=vsel, verbose=FALSE)
+	put(nd, "sample_sel", ssel); put(nd, "variant_sel", vsel)
+
+	# seqUnitSlidingWindows(): overlapping windows, and windows with gaps
+	w <- if (fk == "ceu") 50000L else 5000L
+	put(nd, "win_size", w)
+	u1 <- seqUnitSlidingWindows(f, w, w %/% 2L, verbose=FALSE)
+	put_unit(nd, "win1", u1)
+	u2 <- seqUnitSlidingWindows(f, w, w * 2L, win.start=w %/% 5L, verbose=FALSE)
+	put_unit(nd, "win2", u2)
+	# NOTE: the indices are all empty with 'dup.rm=FALSE' (SeqArray_1.55.1)
+	if (fk == "small")
+	{
+		u <- seqUnitSlidingWindows(f, w, w %/% 2L, dup.rm=FALSE, verbose=FALSE)
+		for (nm in names(u$desp)) put(nd, paste0("win3@", nm), u$desp[[nm]])
+	}
+
+	# seqUnitFilterCond()
+	put_unit(nd, "cond1", seqUnitFilterCond(f, u1, maf=0.05, mac=2L,
+		missing.rate=0.1, parallel=FALSE, verbose=FALSE))
+	put_unit(nd, "cond2", seqUnitFilterCond(f, u1, maf=c(0.01, 0.3),
+		mac=c(1L, 40L), minsize=3L, parallel=FALSE, verbose=FALSE))
+
+	# seqUnitApply()
+	u3 <- seqUnitSubset(u1, seq_len(min(100L, length(u1$index))))
+	put(nd, "apply_n", length(u3$index))
+	put(nd, "apply_dim", seqUnitApply(f, u3, "genotype", function(x) dim(x)[3L],
+		as.is="unlist"))
+	put(nd, "apply_dosage", seqUnitApply(f, u3, "$dosage_alt",
+		function(x) sum(x, na.rm=TRUE), as.is="unlist"))
+	put(nd, "apply_multi", seqUnitApply(f, u3, c("position", "$num_allele"),
+		function(x, a) c(min(x[[1L]]), sum(x[[2L]]) + a), as.is="unlist", a=100L))
+	put(nd, "apply_pos", seqUnitApply(f, u3, "position", function(x) x,
+		as.is="list"))
+
+	# seqUnitSubset(), seqUnitMerge()
+	put_unit(nd, "subset", seqUnitSubset(u1, c(5L, 2L, 9L)))
+	put_unit(nd, "merge", seqUnitMerge(u2, seqUnitSubset(u1, 1:3), u3))
+	# seqUnitSetDiff(): with unique names
+	g1 <- seqUnitCreate(list(a=1:10, b=8:20, c=30:32),
+		data.frame(gene=c("a", "b", "c")))
+	g2 <- seqUnitCreate(list(c=30:40, a=c(3L, 9L, 15L)),
+		data.frame(gene=c("c", "a")))
+	put_unit(nd, "setdiff0", seqUnitSetDiff(g1, g2, drop=FALSE))
+	put_unit(nd, "setdiff1", seqUnitSetDiff(g1, g2, drop=TRUE))
+	seqClose(f)
+}
+
 closefn.gds(gold)
 cleanup.gds(gold_fn, verbose=FALSE)
 cat("Done:", gold_fn, file.size(gold_fn), "bytes\n")

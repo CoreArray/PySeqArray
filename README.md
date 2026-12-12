@@ -142,6 +142,30 @@ v = f.block_apply('$dosage', lambda x: np.mean(x, axis=1) / 2, as_is='concat')
 # with 4 processes; the function should be defined in a module
 v = f.allele_freq(parallel=4)
 v = f.parallel(ps.SeqArrayFile.num_allele, ncpu=4, combine='concat')
+```
+
+### Variant units
+
+A unit is a set of variants, e.g., the variants in a sliding window or in a
+gene:
+
+```python
+f.reset_filter()
+units = f.unit_sliding_windows(win_size=100000, win_shift=50000)
+units
+## <SeqUnitList: 702 units (chr, start, end)>
+
+# only the rare variants
+rare = f.unit_filter_cond(units, maf=(0, 0.01))
+
+# the number of variants in each unit; use 'parallel=4' for 4 processes
+f.unit_apply(rare[:8], 'genotype', len, as_is='concat')
+## array([3, 4, 1, 4, 5, 1, 1, 1])
+
+# user-defined units with the indices of variants starting from 0
+genes = ps.SeqUnitList([[0, 1, 2], [10, 11]], {'gene': ['g1', 'g2']})
+f.unit_apply(genes, '$dosage_alt', lambda x: x.shape, as_is='list')
+## [(3, 1092), (2, 1092)]
 
 f.close()
 ```
@@ -174,6 +198,12 @@ Python tutorial with multiprocessing: [docs/demo/tutorial_parallel.ipynb](docs/d
 | `seqNumAllele(f)`, `seqMissing(f)` | `f.num_allele()`, `f.missing_rate()` |
 | `seqAlleleFreq(f)`, `seqAlleleCount(f)` | `f.allele_freq()`, `f.allele_count()` |
 | `seqGetAF_AC_Missing(f)` | `f.af_ac_missing()` |
+| `seqUnitSlidingWindows(f)` | `f.unit_sliding_windows()` |
+| `seqUnitFilterCond(f, units)` | `f.unit_filter_cond(units)` |
+| `seqUnitApply(f, units, "genotype", FUN)` | `f.unit_apply(units, 'genotype', fun)` |
+| `seqUnitCreate(idx, desp)` | `ps.SeqUnitList(idx, desp)` |
+| `seqUnitSubset(units, i)`, `seqUnitMerge(u1, u2)` | `units[i]`, `u1.merge(u2)` |
+| `seqUnitSetDiff(u1, u2)` | `u1.set_diff(u2)`, or `u1.set_diff(u2, by='gene')` for the units of the same gene |
 
 The differences from R:
 

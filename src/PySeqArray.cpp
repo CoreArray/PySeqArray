@@ -522,11 +522,15 @@ PY_DECLARE(SEQ_ResetChrom)
 PY_DECLARE(SEQ_ResetPosition)
 PY_DECLARE(SEQ_ClearVarMap)
 PY_DECLARE(SEQ_System)
+PY_DECLARE(SEQ_Progress)
+PY_DECLARE(SEQ_ProgressAdd)
 // GetData.cpp
 PY_DECLARE(SEQ_GetData)
 PY_DECLARE(SEQ_BApply_Variant)
 // ReadByVariant.cpp
 PY_DECLARE(SEQ_Apply_Variant)
+// ReadByUnit.cpp
+PY_DECLARE(SEQ_Unit_SlidingWindows)
 // Methods.cpp
 PY_DECLARE(FC_Missing_PerVariant)
 PY_DECLARE(FC_Missing_PerSamp)
@@ -578,9 +582,12 @@ static PyMethodDef module_methods[] = {
 	PY_METHOD(SEQ_ResetPosition),
 	PY_METHOD(SEQ_ClearVarMap),
 	PY_METHOD(SEQ_System),
+	PY_METHOD(SEQ_Progress),
+	PY_METHOD(SEQ_ProgressAdd),
 	PY_METHOD(SEQ_GetData),
 	PY_METHOD(SEQ_BApply_Variant),
 	PY_METHOD(SEQ_Apply_Variant),
+	PY_METHOD(SEQ_Unit_SlidingWindows),
 	PY_METHOD(FC_Missing_PerVariant),
 	PY_METHOD(FC_Missing_PerSamp),
 	PY_METHOD(FC_Missing_DS_PerSamp),

@@ -13,6 +13,7 @@ The C++ sources in this folder are ported from the SeqArray R package:
 | `vectorization.h`, `vectorization.cpp` | the same names | SIMD kernels |
 | `Index.h`, `Index.cpp` | the same names | file information, selection, caches |
 | `ReadByVariant.h`, `ReadByVariant.cpp` | the same names | `SEQ_Apply_Variant()` |
+| `ReadByUnit.cpp` | the same name | `SEQ_Unit_SlidingWindows()` |
 | `GetData.cpp` | the same name | `SEQ_GetData()`, `SEQ_BApply_Variant()` |
 | `Methods.cpp` | the same name | allele frequencies, missing rates, `SEQ_FindMatchIndex()` |
 | `SeqArray.cpp` | the same name | open and close, filters, summary |
@@ -60,6 +61,23 @@ reference values in `tests/data/golden.gds`.
   `sample.sel` is a raw vector and `action="intersect"`, since the pointer of
   the selection is not increased in the loop; it is fixed here.
 - `FC_AC_Allele()`: a missing allele is checked, as in `FC_AF_Allele()`.
+- `SEQ_Unit_SlidingWindows()`: the indices of all windows are empty in R
+  (1.55.1) when `dup.rm=FALSE`; they are returned here.
+
+The R code of units is rewritten in `pyseqarray/__init__.py`, and it differs
+from R (1.55.1) in these cases:
+
+- `seqUnitSlidingWindows()`: the positions are not sorted in R if they are not
+  in ascending order and the first position is less than the last one, since
+  the condition `!is.unsorted(pos)` is reversed, and then the variants are in
+  wrong windows.
+- `seqUnitFilterCond()`: with a variant whose genotypes are all missing, R gives
+  an error or NA in the indices; the variant is excluded here if there is any
+  threshold of MAF or MAC. `minsize` is ignored in R if no variant is excluded.
+- `seqUnitSetDiff()`: R matches the names of the two lists, and only the first
+  unit with the name is used, e.g., the units of sliding windows have the same
+  name 'chr1'; there is an error without names. `SeqUnitList.set_diff()` removes
+  the variants of all units, or of the units with the same value in a column.
 
 
 ## Not ported
@@ -67,7 +85,6 @@ reference values in `tests/data/golden.gds`.
 - `ReadBySample.cpp`: `seqApply(, margin="by.sample")`
 - the conversion of file formats (`ConvVCF2GDS.cpp`, `ConvGDS2VCF.cpp`, ...),
   and the functions modifying a file
-- `seqUnitApply()` and the other functions of units
 - `seqGet2bGeno()` (packed genotypes) and `seqDigest()`
 - `SEQ_SplitSelectionX()` (load balancing in `seqParallel()`), and the progress
   information of multiple processes

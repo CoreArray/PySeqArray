@@ -20,3 +20,18 @@ def get_pid(f):
 
 def raise_error(f):
 	raise KeyError('in a child process')
+
+
+# for unit_apply()
+
+def get_len(x):
+	return len(x)
+
+def get_data(x):
+	return x
+
+def get_sum(x):
+	return x[x >= 0].sum()
+
+def get_multi(x, a):
+	return [int(x['position'].min()), int(x['$num_allele'].sum()) + a]

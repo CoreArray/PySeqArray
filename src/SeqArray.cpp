@@ -1332,6 +1332,42 @@ COREARRAY_DLL_LOCAL SEXP SEQ_System()
 
 
 // ===========================================================
+// Progress information
+// ===========================================================
+
+static const char *PROGRESS_NAME = "pyseqarray.progress";
+
+static void free_progress(PyObject *ref)
+{
+	CProgress *obj = (CProgress*)PyCapsule_GetPointer(ref, PROGRESS_NAME);
+	if (obj) delete obj;
+}
+
+/// Get a progress bar object
+COREARRAY_DLL_LOCAL SEXP SEQ_Progress(SEXP Count)
+{
+	C_Int64 TotalCount = (C_Int64)Rf_asReal(Count);
+	if (TotalCount < 0)
+		Rf_error("the total number should be >= 0.");
+	CProgress *obj = new CProgress(TotalCount, R_NilValue, true);
+	PyObject *rv = PyCapsule_New(obj, PROGRESS_NAME, free_progress);
+	if (!rv) delete obj;
+	return SEXP::steal(rv);
+}
+
+/// Forward the progress bar object
+COREARRAY_DLL_LOCAL SEXP SEQ_ProgressAdd(SEXP ref, SEXP inc)
+{
+	CProgress *obj = (CProgress*)PyCapsule_GetPointer(ref.get(),
+		PROGRESS_NAME);
+	if (!obj) throw ErrPython();
+	obj->Forward((C_Int64)Rf_asReal(inc));
+	return R_NilValue;
+}
+
+
+
+// ===========================================================
 // Initialize the Python objects when the package is loaded
 // ===========================================================
 
@@ -1377,4 +1413,6 @@ PY_EXPORT1(SEQ_ResetChrom)
 PY_EXPORT1(SEQ_ResetPosition)
 PY_EXPORT1(SEQ_ClearVarMap)
 PY_EXPORT0(SEQ_System)
+PY_EXPORT1(SEQ_Progress)
+PY_EXPORT2(SEQ_ProgressAdd)
 PY_EXPORT2(SEQ_Pkg_Init)
