@@ -1,0 +1,71 @@
+name: Wheels
+
+# the cibuildwheel settings are in pyproject.toml
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+    # not for tags
+    paths:
+      - ".github/workflows/wheels.yml"
+      - "pyproject.toml"
+      - "setup.py"
+      - "MANIFEST.in"
+  workflow_dispatch:
+
+jobs:
+  wheels:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux x86_64 and aarch64, macOS x86_64 and arm64
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pypa/cibuildwheel@v4.3.5
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the source distribution
+        run: pipx run build --sdist
+
+      - name: Check the metadata
+        run: pipx run twine check --strict dist/*
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  # a tag like v0.2.0rc1 goes to TestPyPI, and a final tag like v0.2.0 to PyPI
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [wheels, sdist]
+    runs-on: ubuntu-latest
+    environment: ${{ contains(github.ref_name, 'rc') && 'testpypi' || 'pypi' }}
+    # for Trusted Publishing
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      # a version can not be uploaded twice
+      - name: Check that the tag is the version of the package
+        run: test -f "dist/pyseqarray-${GITHUB_REF_NAME#v}.tar.gz"
+
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          repository-url: ${{ contains(github.ref_name, 'rc') && 'https://test.pypi.org/legacy/' || 'https://upload.pypi.org/legacy/' }}

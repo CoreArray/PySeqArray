@@ -1,12 +1,12 @@
 [build-system]
 # building against NumPy 2.x headers gives a binary that also runs on NumPy 1.x;
 # pycorearray provides the C headers of the GDS interface (PyGDS.h)
-requires = ["setuptools>=77", "numpy>=2.0", "pycorearray>=0.2.1"]
+requires = ["setuptools>=77", "numpy>=2.0", "pycorearray>=0.2.2"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyseqarray"
-version = "0.2.0.dev0"
+version = "0.2.0rc1"
 description = "Python Interface to SeqArray GDS Files for Data Management of Whole-Genome Sequence Variant Calls"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -28,7 +28,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Bio-Informatics",
 ]
 # numpy: must match NPY_TARGET_VERSION in setup.py
-dependencies = ["numpy>=1.25", "pycorearray>=0.2.1"]
+dependencies = ["numpy>=1.25", "pycorearray>=0.2.2"]
 
 [project.optional-dependencies]
 # scipy: sparse matrices of f.get_data('$dosage_sp')
@@ -44,6 +44,22 @@ packages = ["pyseqarray", "pyseqarray.data"]
 
 [tool.setuptools.package-data]
 "pyseqarray.data" = ["*.gds"]
+
+# wheels: .github/workflows/wheels.yml
+[tool.cibuildwheel]
+# no free-threaded builds, no musllinux: pycorearray has no such wheels
+skip = ["cp3??t-*", "*-musllinux_*"]
+test-requires = ["pytest", "scipy"]
+test-sources = ["tests"]
+test-command = "python -m pytest tests"
+
+[tool.cibuildwheel.linux]
+archs = ["auto64"]
+# no debug information (-g in the CFLAGS of Python)
+environment = { CFLAGS = "-g0", CXXFLAGS = "-g0" }
+
+[tool.cibuildwheel.macos]
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

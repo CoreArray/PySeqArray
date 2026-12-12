@@ -2,6 +2,7 @@ pyseqarray: data manipulation of whole-genome sequencing variants with GDS files
 ===
 
 [![CI](https://github.com/CoreArray/pyseqarray/actions/workflows/ci.yml/badge.svg)](https://github.com/CoreArray/pyseqarray/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/pyseqarray.svg)](https://pypi.org/project/pyseqarray/)
 
 ![GPLv3](http://www.gnu.org/graphics/gplv3-88x31.png)
 [GNU General Public License, GPLv3](https://www.gnu.org/licenses/gpl-3.0.html)
@@ -21,14 +22,23 @@ The C++ kernels are ported from the [SeqArray](http://bioconductor.org/packages/
 ## Installation
 
 ```sh
+pip install pyseqarray
+```
+
+Wheels are available for Linux (x86_64, aarch64) and macOS (x86_64, arm64). On
+other platforms, pip builds pyseqarray from source, and a C++ compiler is
+needed.
+
+The development version on GitHub:
+
+```sh
 pip install git+https://github.com/CoreArray/pyseqarray.git
 ```
 
-It is built from source, so a C++ compiler is needed. Or, from a checkout,
-build the extension in place:
+Or, from a checkout, build the extension in place:
 
 ```sh
-pip install "pycorearray>=0.2.1" "numpy>=2.0" setuptools pytest scipy
+pip install "pycorearray>=0.2.2" "numpy>=2.0" setuptools pytest scipy
 python3 setup.py build_ext --inplace
 python3 -m pytest tests/
 ```
@@ -40,7 +50,7 @@ Python 3.10 or later, on Linux or macOS
 
 NumPy 1.25 or later
 
-[pycorearray](https://github.com/CoreArray/pycorearray) 0.2.1 or later (renamed from `pygds`)
+[pycorearray](https://github.com/CoreArray/pycorearray) 0.2.2 or later (renamed from `pygds`)
 
 SciPy is optional, for the sparse matrices of `get_data('$dosage_sp')`
 
@@ -200,9 +210,9 @@ f.close()
 
 ### More examples
 
-Python tutorial with SeqArray files: [docs/demo/tutorial.ipynb](docs/demo/tutorial.ipynb)
+Python tutorial with SeqArray files: [docs/demo/tutorial.ipynb](https://github.com/CoreArray/pyseqarray/blob/master/docs/demo/tutorial.ipynb)
 
-Python tutorial with multiprocessing: [docs/demo/tutorial_parallel.ipynb](docs/demo/tutorial_parallel.ipynb)
+Python tutorial with multiprocessing: [docs/demo/tutorial_parallel.ipynb](https://github.com/CoreArray/pyseqarray/blob/master/docs/demo/tutorial_parallel.ipynb)
 
 
 ## For the users of the R package
