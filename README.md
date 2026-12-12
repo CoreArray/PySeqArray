@@ -1,12 +1,12 @@
-pyseqarray: Data Manipulation of Whole-Genome Sequencing Variants with SeqArray Files in Python
+pyseqarray: data manipulation of whole-genome sequencing variants with GDS files in Python
 ===
 
-[![CI](https://github.com/CoreArray/PySeqArray/actions/workflows/ci.yml/badge.svg)](https://github.com/CoreArray/PySeqArray/actions/workflows/ci.yml)
+[![CI](https://github.com/CoreArray/pyseqarray/actions/workflows/ci.yml/badge.svg)](https://github.com/CoreArray/pyseqarray/actions/workflows/ci.yml)
 
 ![GPLv3](http://www.gnu.org/graphics/gplv3-88x31.png)
 [GNU General Public License, GPLv3](https://www.gnu.org/licenses/gpl-3.0.html)
 
-v0.2 (in development), the package was named `PySeqArray` in v0.1
+v0.2, renamed from `PySeqArray` in Dec 2026 (v0.1 was `PySeqArray`, from 2017)
 
 
 ## Features
@@ -21,7 +21,7 @@ The C++ kernels are ported from the [SeqArray](http://bioconductor.org/packages/
 ## Installation
 
 ```sh
-pip install git+https://github.com/CoreArray/PySeqArray.git
+pip install git+https://github.com/CoreArray/pyseqarray.git
 ```
 
 It is built from source, so a C++ compiler is needed. Or, from a checkout,
@@ -134,14 +134,23 @@ f.summary()['num_variant_sel']
 
 ```python
 # variant by variant
-v = f.apply('genotype', lambda x: np.mean(x == 0), as_is='float64')
+f.apply('genotype', lambda x: np.mean(x == 0), as_is='float64')
+## array([0.69505495, 0.94322344, 0.93864469, ..., 0.91163004, 0.65842491,
+##        0.91346154], shape=(3946,))
 
 # by blocks of variants, which is faster
-v = f.block_apply('$dosage', lambda x: np.mean(x, axis=1) / 2, as_is='concat')
+f.block_apply('$dosage', lambda x: np.mean(x, axis=1) / 2, as_is='concat')
+## array([0.69505495, 0.94322344, 0.93864469, ..., 0.91163004, 0.65842491,
+##        0.91346154], shape=(3946,))
 
 # with 4 processes; the function should be defined in a module
-v = f.allele_freq(parallel=4)
-v = f.parallel(ps.SeqVarGDSFile.num_allele, ncpu=4, combine='concat')
+f.parallel(ps.SeqVarGDSFile.num_allele, ncpu=4, combine='concat')
+## array([2, 2, 2, ..., 2, 2, 2], shape=(3946,), dtype=int32)
+
+# or the argument 'parallel' of the built-in functions
+f.allele_freq(parallel=4)
+## array([0.69505495, 0.94322344, 0.93864469, ..., 0.91163004, 0.65842491,
+##        0.91346154], shape=(3946,))
 ```
 
 ### Variant units
@@ -166,6 +175,25 @@ f.unit_apply(rare[:8], 'genotype', len, as_is='concat')
 genes = ps.SeqUnitList([[0, 1, 2], [10, 11]], {'gene': ['g1', 'g2']})
 f.unit_apply(genes, '$dosage_alt', lambda x: x.shape, as_is='list')
 ## [(3, 1092), (2, 1092)]
+```
+
+### Use the functions of pycorearray
+
+An opened file is a `SeqVarGDSFile`, which is also a `pycorearray.gdsfile`, so
+the functions of pycorearray for reading can be used with the same file. They
+ignore the filter of samples and variants:
+
+```python
+f.set_filter(sample_sel=slice(0, 2))
+f.get_data('sample.id')         # the selected samples
+## array(['HG00096', 'HG00097'], dtype=object)
+
+f.index('sample.id').read(start=[0], count=[4])
+## array(['HG00096', 'HG00097', 'HG00099', 'HG00100'], dtype=object)
+f.index('sample.annotation').ls()
+## ['Family.ID', 'Population', 'Gender', 'Ancestry']
+f.root().getattr()
+## {'FileFormat': 'SEQ_ARRAY', 'FileVersion': 'v1.0'}
 
 f.close()
 ```

@@ -36,8 +36,8 @@ sparse = ["scipy"]
 test = ["pytest", "scipy"]
 
 [project.urls]
-Homepage = "https://github.com/CoreArray/PySeqArray"
-Issues = "https://github.com/CoreArray/PySeqArray/issues"
+Homepage = "https://github.com/CoreArray/pyseqarray"
+Issues = "https://github.com/CoreArray/pyseqarray/issues"
 
 [tool.setuptools]
 packages = ["pyseqarray", "pyseqarray.data"]
