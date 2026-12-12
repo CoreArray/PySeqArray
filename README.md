@@ -1,12 +1,12 @@
-PySeqArray: data manipulation of whole-genome sequencing variants with SeqArray files in Python
+pyseqarray: Data Manipulation of Whole-Genome Sequencing Variants with SeqArray Files in Python
 ===
 
+[![CI](https://github.com/CoreArray/PySeqArray/actions/workflows/ci.yml/badge.svg)](https://github.com/CoreArray/PySeqArray/actions/workflows/ci.yml)
+
 ![GPLv3](http://www.gnu.org/graphics/gplv3-88x31.png)
-[GNU General Public License, GPLv3](http://www.gnu.org/copyleft/gpl.html) (2017)
+[GNU General Public License, GPLv3](https://www.gnu.org/licenses/gpl-3.0.html)
 
-[![Build Status](https://travis-ci.org/CoreArray/PySeqArray.png)](https://travis-ci.org/CoreArray/PySeqArray)
-
-pre-release version: v0.1
+v0.2 (in development), the package was named `PySeqArray` in v0.1
 
 
 ## Features
@@ -15,55 +15,57 @@ Data management of whole-genome sequence variant calls with thousands of individ
 
 The SeqArray format is built on top of Genomic Data Structure (GDS) data format, and defines required data structure. GDS is a flexible and portable data container with hierarchical structure to store multiple scalable array-oriented data sets. It is suited for large-scale datasets, especially for data which are much larger than the available random-access memory. It also offers the efficient operations specifically designed for integers of less than 8 bits, since a diploid genotype usually occupies fewer bits than a byte. Data compression and decompression are available with relatively efficient random access.
 
-
-## Prerequisites
-
-Python 2 (2.6-2.7), and Python 3 (3.3-3.6)
-
-NumPy 1.6.0 or later
-
-[pygds](https://github.com/CoreArray/pygds)
+The C++ kernels are ported from the [SeqArray](http://bioconductor.org/packages/SeqArray) R package (v1.55.1), and the results are tested against those of the R package. The current version reads SeqArray files; please use the R package to create a SeqArray file, e.g., from a VCF file with `seqVCF2GDS()`.
 
 
 ## Installation
 
 ```sh
-## require the pygds package
-pip install git+git://github.com/CoreArray/pygds.git
-## install PySeqArray
-pip install git+git://github.com/CoreArray/PySeqArray.git
+pip install git+https://github.com/CoreArray/PySeqArray.git
 ```
+
+It is built from source, so a C++ compiler is needed. Or, from a checkout,
+build the extension in place:
+
+```sh
+pip install "pycorearray>=0.2.1" "numpy>=2.0" setuptools pytest scipy
+python3 setup.py build_ext --inplace
+python3 -m pytest tests/
+```
+
+
+## Prerequisites
+
+Python 3.10 or later, on Linux or macOS
+
+NumPy 1.25 or later
+
+[pycorearray](https://github.com/CoreArray/pycorearray) 0.2.1 or later (renamed from `pygds`)
+
+SciPy is optional, for the sparse matrices of `get_data('$dosage_sp')`
 
 
 ## Citation
 
 #### Original paper (implemented in an [R/Bioconductor](http://bioconductor.org/packages/SeqArray) package):
 
-[SeqArray](http://bioconductor.org/packages/SeqArray)
-
 Zheng X, Gogarten S, Lawrence M, Stilp A, Conomos M, Weir BS, Laurie C, Levine D (2017). SeqArray -- A storage-efficient high-performance data format for WGS variant calls. *Bioinformatics*. [DOI: 10.1093/bioinformatics/btx145](http://dx.doi.org/10.1093/bioinformatics/btx145).
-
-
-
-## SeqArray File Download
-
-* [1000 Genomes Project](http://bochet.gcc.biostat.washington.edu/seqarray/1000genomes)
 
 
 ## Examples
 
+### Open a file
+
 ```python
-import PySeqArray as ps
+import numpy as np
+import pyseqarray as ps
 
-fn = ps.seqExample('1KG_phase1_release_v3_chr22.gds')
-f = ps.SeqArrayFile()
-f.open(fn)
+f = ps.open(ps.example_path('1KG_phase1_release_v3_chr22.gds'))
 f.show()
-f.close()
 ```
 
 ```
-File: PySeqArray/data/1KG_phase1_release_v3_chr22.gds (1.1M)
+File: /.../pyseqarray/data/1KG_phase1_release_v3_chr22.gds (1.1M)
 +    [  ] *
 |--+ description   [  ] *
 |--+ sample.id   { Str8 1092 LZMA_ra(10.5%), 914B } *
@@ -92,6 +94,57 @@ File: PySeqArray/data/1KG_phase1_release_v3_chr22.gds (1.1M)
    \--+ Ancestry   { Str8 1092 LZMA_ra(2.43%), 233B }
 ```
 
+### Filters and data
+
+```python
+# the first 4 samples, and the variants in a region of chromosome 22
+f.set_filter(sample_sel=slice(0, 4))
+f.set_filter_chrom('22', from_bp=16050000, to_bp=16062000)
+
+f.get_data('$chrom_pos_allele')
+## array(['22:16051497_A_G', '22:16059752_G_A', '22:16060301_G_T',
+##        '22:16060451_C_T', '22:16060995_G_A'], dtype=object)
+f.get_data('genotype').shape    # variant x sample x ploidy
+## (5, 4, 2)
+f.get_data('$dosage')           # the dosages of the reference allele
+## array([[2, 1, 1, 1],
+##        [2, 1, 1, 2],
+##        [2, 2, 2, 2],
+##        [2, 2, 2, 2],
+##        [2, 1, 1, 2]], dtype=int8)
+f.reset_filter()
+```
+
+### Statistics
+
+```python
+f.allele_freq()                 # the reference allele frequencies
+## array([0.69505495, 0.94322344, 0.99954212, ..., 0.99679487, 0.65842491,
+##        0.91346154], shape=(19773,))
+f.missing_rate(per_variant=False).shape
+## (1092,)
+
+# the variants with MAF >= 0.05 and missing rate <= 0.1
+f.set_filter_cond(maf=0.05, missing_rate=0.1)
+f.summary()['num_variant_sel']
+## 3946
+```
+
+### Apply a function
+
+```python
+# variant by variant
+v = f.apply('genotype', lambda x: np.mean(x == 0), as_is='float64')
+
+# by blocks of variants, which is faster
+v = f.block_apply('$dosage', lambda x: np.mean(x, axis=1) / 2, as_is='concat')
+
+# with 4 processes; the function should be defined in a module
+v = f.allele_freq(parallel=4)
+v = f.parallel(ps.SeqArrayFile.num_allele, ncpu=4, combine='concat')
+
+f.close()
+```
 
 ### More examples
 
@@ -99,3 +152,34 @@ Python tutorial with SeqArray files: [docs/demo/tutorial.ipynb](docs/demo/tutori
 
 Python tutorial with multiprocessing: [docs/demo/tutorial_parallel.ipynb](docs/demo/tutorial_parallel.ipynb)
 
+
+## For the users of the R package
+
+| R (SeqArray) | Python (pyseqarray) |
+|---|---|
+| `seqOpen(fn)`, `seqClose(f)` | `f = ps.open(fn)`, `f.close()`, or `with ps.open(fn) as f:` |
+| `seqExampleFileName()` | `ps.example_path()` |
+| `seqSummary(f)` | `f.summary()` |
+| `seqSetFilter(f, sample.id=, variant.id=)` | `f.set_filter(sample_id=, variant_id=)` |
+| `seqSetFilter(f, sample.sel=, variant.sel=)` | `f.set_filter(sample_sel=, variant_sel=)` |
+| `seqResetFilter(f)` | `f.reset_filter()` |
+| `seqSetFilterChrom()`, `seqSetFilterPos()` | `f.set_filter_chrom()`, `f.set_filter_pos()` |
+| `seqSetFilterAnnotID()`, `seqSetFilterCond()` | `f.set_filter_annot_id()`, `f.set_filter_cond()` |
+| `seqGetFilter(f)` | `f.get_filter()` |
+| `seqFilterPush(f)`, `seqFilterPop(f)` | `f.filter_push()`, `f.filter_pop()` |
+| `seqGetData(f, "genotype")` | `f.get_data('genotype')` |
+| `seqApply(f, "genotype", FUN, as.is="double")` | `f.apply('genotype', fun, as_is='float64')` |
+| `seqBlockApply(f, "$dosage", FUN, as.is="unlist")` | `f.block_apply('$dosage', fun, as_is='concat')` |
+| `seqParallel(4, f, FUN)` | `f.parallel(fun, ncpu=4)` |
+| `seqNumAllele(f)`, `seqMissing(f)` | `f.num_allele()`, `f.missing_rate()` |
+| `seqAlleleFreq(f)`, `seqAlleleCount(f)` | `f.allele_freq()`, `f.allele_count()` |
+| `seqGetAF_AC_Missing(f)` | `f.af_ac_missing()` |
+
+The differences from R:
+
+- an index starts from 0, e.g., `variant_sel=[0, 1]` selects the first two
+  variants, and `get_data('$variant_index')` starts from 0;
+- the dimensions of an array are reversed, since a NumPy array is row-major:
+  genotypes are (variant, sample, ploidy) and dosages are (variant, sample);
+- a missing genotype, dosage or allele count is -1, a missing frequency is NaN;
+- variable-length data are returned as `VarData(length, data)`.
