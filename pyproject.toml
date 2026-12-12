@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyseqarray"
-version = "0.2.0rc1"
+version = "0.2.0"
 description = "Python Interface to SeqArray GDS Files for Data Management of Whole-Genome Sequence Variant Calls"
 readme = "README.md"
 requires-python = ">=3.10"
