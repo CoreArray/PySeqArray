@@ -234,6 +234,18 @@ COREARRAY_DLL_LOCAL void SET_DIM(const SEXP &x, const SEXP &dim)
 	SEXP::steal(PyArray_Resize(PYARRAY(x), &nd, 0, NPY_CORDER));
 }
 
+COREARRAY_DLL_LOCAL SEXP GET_DIM(const SEXP &x)
+{
+	if (!PyIsArray(x)) return R_NilValue;
+	const int n = PyArray_NDIM(PYARRAY(x));
+	if (n < 2) return R_NilValue;
+	SEXP rv = NEW_INTEGER(n);
+	int *p = INTEGER(rv);
+	const npy_intp *d = PyArray_DIMS(PYARRAY(x));
+	for (int i=0; i < n; i++) p[i] = (int)d[n-1-i];
+	return rv;
+}
+
 COREARRAY_DLL_LOCAL SEXP Rf_mkCharLen(const char *s, size_t len)
 {
 	return SEXP::steal(PyUnicode_DecodeUTF8(s, len, "replace"));
@@ -387,8 +399,68 @@ COREARRAY_DLL_LOCAL SEXP GDS_R_Array_Read(PdAbstractArray Obj,
 	const C_Int32 *Start, const C_Int32 *Length,
 	const C_BOOL *const Selection[], C_UInt32 UseMode)
 {
-	return SEXP::steal(GDS_Py_Array_Read(Obj, Start, Length, Selection,
-		svCustom));
+	// reading nothing from a variable-length string array fails in
+	// pycorearray (<= v0.2.1), so an empty selection is handled here
+	const int ndim = GDS_Array_DimCnt(Obj);
+	if (ndim > 0)
+	{
+		vector<C_Int32> dm(ndim);
+		vector<npy_intp> cnt(ndim);
+		GDS_Array_GetDim(Obj, &dm[0], ndim);
+		bool empty = false;
+		for (int i=0; i < ndim; i++)
+		{
+			const int len = Length ? Length[i] : dm[i];
+			npy_intp n = len;
+			if (Selection && Selection[i])
+			{
+				const C_BOOL *s = Selection[i];
+				n = 0;
+				for (int j=0; j < len; j++) if (s[j]) n++;
+			}
+			cnt[i] = n;
+			if (n <= 0) empty = true;
+		}
+		if (empty)
+		{
+			int tp;
+			if (GDS_Is_RLogical(Obj))
+				tp = NPY_BOOL;
+			else if (GDS_Is_RFactor(Obj))
+				tp = NPY_OBJECT;
+			else {
+				switch (GDS_Array_GetSVType(Obj))
+				{
+					case svInt8:    tp = NPY_INT8; break;
+					case svUInt8:   tp = NPY_UINT8; break;
+					case svInt16:   tp = NPY_INT16; break;
+					case svUInt16:  tp = NPY_UINT16; break;
+					case svInt32: case svCustomInt: case svCustomUInt:
+						tp = NPY_INT32; break;
+					case svUInt32:  tp = NPY_UINT32; break;
+					case svInt64:   tp = NPY_INT64; break;
+					case svUInt64:  tp = NPY_UINT64; break;
+					case svFloat32: tp = NPY_FLOAT; break;
+					case svFloat64: case svCustomFloat:
+						tp = NPY_DOUBLE; break;
+					case svStrUTF8: case svStrUTF16: case svCustomStr:
+						tp = NPY_OBJECT; break;
+					default:
+						throw ErrSeqArray("Data type is not supported.");
+				}
+			}
+			return SEXP::steal(PyArray_ZEROS(ndim, &cnt[0], tp, 0));
+		}
+	}
+	// variable-length integers (VL_Int) are int32 as in R, so that a missing
+	// value is the same as the one stored in the file (INT_MIN)
+	C_SVType SV = GDS_Array_GetSVType(Obj);
+	if ((SV==svCustomInt || SV==svCustomUInt) && !GDS_Is_RLogical(Obj) &&
+			!GDS_Is_RFactor(Obj))
+		SV = svInt32;
+	else
+		SV = svCustom;  // according to the type of Obj
+	return SEXP::steal(GDS_Py_Array_Read(Obj, Start, Length, Selection, SV));
 }
 
 COREARRAY_DLL_LOCAL C_BOOL GDS_Node_Load(PdGDSObj Node, int NodeID,
@@ -429,9 +501,6 @@ COREARRAY_DLL_LOCAL SEXP PyNewVarData(const SEXP &length, const SEXP &data)
 // The module pyseqarray.ccall
 // ===========================================================
 
-extern "C"
-{
-
 // SeqArray.cpp
 PY_DECLARE(SEQ_Pkg_Init)
 PY_DECLARE(SEQ_File_Init)
@@ -461,20 +530,32 @@ PY_DECLARE(SEQ_Apply_Variant)
 // Methods.cpp
 PY_DECLARE(FC_Missing_PerVariant)
 PY_DECLARE(FC_Missing_PerSamp)
+PY_DECLARE(FC_Missing_DS_PerSamp)
 PY_DECLARE(FC_Missing_SampVariant)
+PY_DECLARE(FC_Missing_DS_SampVariant)
 PY_DECLARE(FC_AF_SetIndex)
 PY_DECLARE(FC_AF_SetAllele)
 PY_DECLARE(FC_AF_List)
 PY_DECLARE(FC_AF_Ref)
+PY_DECLARE(FC_AF_DS_Ref)
 PY_DECLARE(FC_AF_Index)
+PY_DECLARE(FC_AF_DS_Index)
 PY_DECLARE(FC_AF_Allele)
+PY_DECLARE(FC_AF_DS_Allele)
 PY_DECLARE(FC_AC_Ref)
+PY_DECLARE(FC_AC_DS_Ref)
 PY_DECLARE(FC_AC_Index)
+PY_DECLARE(FC_AC_DS_Index)
 PY_DECLARE(FC_AC_Allele)
+PY_DECLARE(FC_AC_DS_Allele)
 PY_DECLARE(FC_AlleleCount)
 PY_DECLARE(FC_AF_AC_MISS_Init)
 PY_DECLARE(FC_AF_AC_MISS_Geno)
+PY_DECLARE(FC_AF_AC_MISS_DS)
 PY_DECLARE(SEQ_FindMatchIndex)
+
+extern "C"
+{
 
 static PyMethodDef module_methods[] = {
 	PY_METHOD(SEQ_Pkg_Init),
@@ -502,19 +583,28 @@ static PyMethodDef module_methods[] = {
 	PY_METHOD(SEQ_Apply_Variant),
 	PY_METHOD(FC_Missing_PerVariant),
 	PY_METHOD(FC_Missing_PerSamp),
+	PY_METHOD(FC_Missing_DS_PerSamp),
 	PY_METHOD(FC_Missing_SampVariant),
+	PY_METHOD(FC_Missing_DS_SampVariant),
 	PY_METHOD(FC_AF_SetIndex),
 	PY_METHOD(FC_AF_SetAllele),
 	PY_METHOD(FC_AF_List),
 	PY_METHOD(FC_AF_Ref),
+	PY_METHOD(FC_AF_DS_Ref),
 	PY_METHOD(FC_AF_Index),
+	PY_METHOD(FC_AF_DS_Index),
 	PY_METHOD(FC_AF_Allele),
+	PY_METHOD(FC_AF_DS_Allele),
 	PY_METHOD(FC_AC_Ref),
+	PY_METHOD(FC_AC_DS_Ref),
 	PY_METHOD(FC_AC_Index),
+	PY_METHOD(FC_AC_DS_Index),
 	PY_METHOD(FC_AC_Allele),
+	PY_METHOD(FC_AC_DS_Allele),
 	PY_METHOD(FC_AlleleCount),
 	PY_METHOD(FC_AF_AC_MISS_Init),
 	PY_METHOD(FC_AF_AC_MISS_Geno),
+	PY_METHOD(FC_AF_AC_MISS_DS),
 	PY_METHOD(SEQ_FindMatchIndex),
 	{ NULL, NULL, 0, NULL }
 };

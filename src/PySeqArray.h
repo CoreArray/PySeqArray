@@ -161,7 +161,7 @@ private:
 #define NA_STRING     (SEXP::none())
 
 inline static const SEXP &PROTECT(const SEXP &x) { return x; }
-#define UNPROTECT(n)
+#define UNPROTECT(n)    ((void)(n))
 
 
 // ===========================================================
@@ -262,6 +262,9 @@ COREARRAY_DLL_LOCAL SEXP PyArray_NewLike(const SEXP &x, int ndim,
 
 /// set the dimension of an array in place, 'dim' is the dimension in R
 COREARRAY_DLL_LOCAL void SET_DIM(const SEXP &x, const SEXP &dim);
+/// the dimension in R (i.e., the reversed shape) as an array of int32, or
+///     None if it is not an array or it has only one dimension
+COREARRAY_DLL_LOCAL SEXP GET_DIM(const SEXP &x);
 
 // no dimnames, names of a list and class attribute in Python
 #define SET_DIMNAMES(x, v)

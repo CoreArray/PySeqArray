@@ -24,18 +24,12 @@
 #include <ctype.h>
 #include "Index.h"
 #include "ReadByVariant.h"
-#include "ReadBySample.h"
-#include <Rinternals.h>
-#include <R_ext/Rdynload.h>
 
 
 
 // ===========================================================
 // Library Functions
 // ===========================================================
-
-extern "C"
-{
 
 static const char *INFO_SEL_NUM_SAMPLE  = "# of selected samples: %s\n";
 static const char *INFO_SEL_NUM_VARIANT = "# of selected variants: %s\n";
@@ -48,7 +42,7 @@ using namespace SeqArray;
 // ===========================================================
 
 /// initialize a SeqArray file
-COREARRAY_DLL_EXPORT SEXP SEQ_File_Init(SEXP gdsfile)
+COREARRAY_DLL_LOCAL SEXP SEQ_File_Init(SEXP gdsfile)
 {
 	COREARRAY_TRY
 		CFileInfo &file = GetFileInfo(gdsfile);
@@ -57,10 +51,10 @@ COREARRAY_DLL_EXPORT SEXP SEQ_File_Init(SEXP gdsfile)
 }
 
 /// finalize a SeqArray file
-COREARRAY_DLL_EXPORT SEXP SEQ_File_Done(SEXP gdsfile)
+COREARRAY_DLL_LOCAL SEXP SEQ_File_Done(SEXP gdsfile)
 {
 	COREARRAY_TRY
-		int id = Rf_asInteger(RGetListElement(gdsfile, "id"));
+		int id = Rf_asInteger(gdsfile);  // the file ID in pycorearray
 		map<int, CFileInfo>::iterator it = GDSFile_ID_Info.find(id);
 		if (it != GDSFile_ID_Info.end())
 			GDSFile_ID_Info.erase(it);
@@ -74,10 +68,10 @@ COREARRAY_DLL_EXPORT SEXP SEQ_File_Done(SEXP gdsfile)
 // ===========================================================
 
 /// push the current filter to the stack and reset the filter
-COREARRAY_DLL_EXPORT SEXP SEQ_FilterPushEmpty(SEXP gdsfile)
+COREARRAY_DLL_LOCAL SEXP SEQ_FilterPushEmpty(SEXP gdsfile)
 {
 	COREARRAY_TRY
-		int id = Rf_asInteger(RGetListElement(gdsfile, "id"));
+		int id = Rf_asInteger(gdsfile);  // the file ID in pycorearray
 		map<int, CFileInfo>::iterator it = GDSFile_ID_Info.find(id);
 		if (it != GDSFile_ID_Info.end())
 		{
@@ -91,10 +85,10 @@ COREARRAY_DLL_EXPORT SEXP SEQ_FilterPushEmpty(SEXP gdsfile)
 
 
 /// push the current filter to the stack and not reset the filter
-COREARRAY_DLL_EXPORT SEXP SEQ_FilterPushLast(SEXP gdsfile)
+COREARRAY_DLL_LOCAL SEXP SEQ_FilterPushLast(SEXP gdsfile)
 {
 	COREARRAY_TRY
-		int id = Rf_asInteger(RGetListElement(gdsfile, "id"));
+		int id = Rf_asInteger(gdsfile);  // the file ID in pycorearray
 		map<int, CFileInfo>::iterator it = GDSFile_ID_Info.find(id);
 		if (it != GDSFile_ID_Info.end())
 		{
@@ -107,10 +101,10 @@ COREARRAY_DLL_EXPORT SEXP SEQ_FilterPushLast(SEXP gdsfile)
 
 
 /// pop up the previous filter from the stack
-COREARRAY_DLL_EXPORT SEXP SEQ_FilterPop(SEXP gdsfile)
+COREARRAY_DLL_LOCAL SEXP SEQ_FilterPop(SEXP gdsfile)
 {
 	COREARRAY_TRY
-		int id = Rf_asInteger(RGetListElement(gdsfile, "id"));
+		int id = Rf_asInteger(gdsfile);  // the file ID in pycorearray
 		map<int, CFileInfo>::iterator it = GDSFile_ID_Info.find(id);
 		if (it != GDSFile_ID_Info.end())
 		{
@@ -123,7 +117,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_FilterPop(SEXP gdsfile)
 
 
 /// set a working space with selected sample id
-COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceSample(SEXP gdsfile, SEXP samp_id,
+COREARRAY_DLL_LOCAL SEXP SEQ_SetSpaceSample(SEXP gdsfile, SEXP samp_id,
 	SEXP intersect, SEXP verbose)
 {
 	int intersect_flag = Rf_asLogical(intersect);
@@ -229,7 +223,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceSample(SEXP gdsfile, SEXP samp_id,
 
 
 /// set a working space with selected samples (logical/raw vector, or index)
-COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceSample2(SEXP gdsfile, SEXP samp_sel,
+COREARRAY_DLL_LOCAL SEXP SEQ_SetSpaceSample2(SEXP gdsfile, SEXP samp_sel,
 	SEXP intersect, SEXP warn, SEXP verbose)
 {
 	static const char *WARN_SEL_INDEX =
@@ -257,7 +251,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceSample2(SEXP gdsfile, SEXP samp_sel,
 				// set selection
 				if (Rf_isLogical(samp_sel))
 				{
-					int *base = LOGICAL(samp_sel);
+					C_BOOL *base = LOGICAL(samp_sel);
 					for (int i=0; i < Count; i++)
 						*pArray++ = ((*base++) == TRUE);
 				} else {
@@ -276,7 +270,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceSample2(SEXP gdsfile, SEXP samp_sel,
 				// set selection
 				if (Rf_isLogical(samp_sel))
 				{
-					int *base = LOGICAL(samp_sel);
+					C_BOOL *base = LOGICAL(samp_sel);
 					for (int i=0; i < Count; i++, pArray++)
 					{
 						if (*pArray)
@@ -284,7 +278,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceSample2(SEXP gdsfile, SEXP samp_sel,
 					}
 				} else {
 					Rbyte *base = RAW(samp_sel);
-					for (int i=0; i < Count; i++)
+					for (int i=0; i < Count; i++, pArray++)
 					{
 						if (*pArray)
 							*pArray = ((*base++) != 0);
@@ -372,7 +366,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceSample2(SEXP gdsfile, SEXP samp_sel,
 
 
 /// set a working space with selected variant id
-COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceVariant(SEXP gdsfile, SEXP var_id,
+COREARRAY_DLL_LOCAL SEXP SEQ_SetSpaceVariant(SEXP gdsfile, SEXP var_id,
 	SEXP intersect, SEXP verbose)
 {
 	int intersect_flag = Rf_asLogical(intersect);
@@ -478,7 +472,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceVariant(SEXP gdsfile, SEXP var_id,
 
 
 /// set a working space with selected variants (logical/raw vector, or index)
-COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceVariant2(SEXP gdsfile, SEXP var_sel,
+COREARRAY_DLL_LOCAL SEXP SEQ_SetSpaceVariant2(SEXP gdsfile, SEXP var_sel,
 	SEXP intersect, SEXP warn, SEXP verbose)
 {
 	static const char *ERR_OUT_RANGE =
@@ -508,7 +502,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceVariant2(SEXP gdsfile, SEXP var_sel,
 				// set selection
 				if (Rf_isLogical(var_sel))
 				{
-					int *base = LOGICAL(var_sel);
+					C_BOOL *base = LOGICAL(var_sel);
 					for (int i=0; i < Count; i++)
 						*pArray++ = ((*base++) == TRUE);
 				} else {
@@ -530,7 +524,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceVariant2(SEXP gdsfile, SEXP var_sel,
 				ssize_t num = 0;
 				if (Rf_isLogical(var_sel))
 				{
-					int *base = LOGICAL(var_sel);
+					C_BOOL *base = LOGICAL(var_sel);
 					for (; Count > 0; pArray++)
 					{
 						if (*pArray)
@@ -644,61 +638,6 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceVariant2(SEXP gdsfile, SEXP var_sel,
 	COREARRAY_CATCH
 }
 
-
-inline static SEXP seq_len(size_t n)
-{
-	SEXP rv_ans = NEW_INTEGER(n);
-	int *p = INTEGER(rv_ans);
-	for (size_t i=0; i < n; i++) p[i] = i+1;
-	return rv_ans;
-}
-
-/// get a sorted index according to idx
-COREARRAY_DLL_EXPORT SEXP SEQ_GetSortedIndex(SEXP sel, SEXP idx)
-{
-	const size_t N = XLENGTH(sel);
-	SEXP rv_ans = R_NilValue;
-	if (Rf_isLogical(sel))
-	{
-		const int *s = LOGICAL(sel);
-		size_t n = 0;
-		for (size_t i=0; i < N; i++) if (s[i] == TRUE) n++;
-		rv_ans = seq_len(n);
-	} else if (IS_RAW(sel))
-	{
-		const Rbyte *s = RAW(sel);
-		size_t n = 0;
-		for (size_t i=0; i < N; i++) if (s[i]) n++;
-		rv_ans = seq_len(n);
-	} else if (Rf_isInteger(sel) || Rf_isNumeric(sel))
-	{
-		if (Rf_isInteger(sel))
-			PROTECT(sel);
-		else
-			sel = PROTECT(AS_INTEGER(sel));
-		const int *s = INTEGER(sel), *I = INTEGER(idx);
-		rv_ans = PROTECT(NEW_INTEGER(N));
-		int *out = INTEGER(rv_ans);
-		int k = 0, last = NA_INTEGER;
-		for (size_t i=0; i < N; i++)
-		{
-			const int j = I[i] - 1, v = s[j];
-			if (v != NA_INTEGER)
-			{
-				if (v != last) { last = v; k++; }
-				out[j] = k;
-			} else
-				out[j] = NA_INTEGER;
-		}
-		UNPROTECT(2);
-	} else {
-		Rf_error("Unsupported selection type.");
-	}
-	return rv_ans;
-}
-
-
-
 // ================================================================
 
 static bool is_numeric(const string &txt)
@@ -709,7 +648,7 @@ static bool is_numeric(const string &txt)
 }
 
 /// set a working space flag with selected chromosome(s)
-COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceChrom(SEXP gdsfile, SEXP include,
+COREARRAY_DLL_LOCAL SEXP SEQ_SetSpaceChrom(SEXP gdsfile, SEXP include,
 	SEXP is_num, SEXP frombp, SEXP tobp, SEXP intersect, SEXP verbose)
 {
 	int nProtected = 0;
@@ -865,7 +804,7 @@ inline static bool str_less(const char *a, const char *b)
 	{ return strcmp(a, b) < 0; }
 
 /// set a working space flag with selected annotation id
-COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceAnnotID(SEXP gdsfile, SEXP ID, SEXP RetIdx,
+COREARRAY_DLL_LOCAL SEXP SEQ_SetSpaceAnnotID(SEXP gdsfile, SEXP ID, SEXP RetIdx,
 	SEXP Verbose)
 {
 	static const char *ERR_DIM = "Invalid dimension of '%s'.";
@@ -876,6 +815,8 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceAnnotID(SEXP gdsfile, SEXP ID, SEXP RetIdx
 	int verbose = Rf_asLogical(Verbose);
 	if (verbose == NA_LOGICAL)
 		Rf_error("'verbose' must be TRUE or FALSE.");
+	if (!Rf_isString(ID) || !PyIsArray(ID))
+		Rf_error("'annot_id' should be an array of str.");
 
 	COREARRAY_TRY
 
@@ -950,7 +891,8 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceAnnotID(SEXP gdsfile, SEXP ID, SEXP RetIdx
 		if (verbose)
 			Rprintf(INFO_SEL_NUM_VARIANT, PrettyInt(File.VariantSelNum()));
 
-		// output, the same as match(ID, seqGetData(, "annotation/id"))
+		// output, the same as match(ID, seqGetData(, "annotation/id")) in R,
+		//     but the index starts from 0 in Python and -1 for no match
 		if (ret_idx)
 		{
 			PROTECT(rv_ans = NEW_INTEGER(n));
@@ -958,14 +900,14 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceAnnotID(SEXP gdsfile, SEXP ID, SEXP RetIdx
 			for (size_t i=0; i < n; i++)
 			{
 				SEXP s = STRING_ELT(ID, i);
-				pv[i] = NA_INTEGER;
+				pv[i] = -1;
 				if (s == NA_STRING) continue;
 				const char *ss = CHAR(s);
 				TIter it = lower_bound(it_st, it_ed, ss, str_less);
 				if ((it != it_ed) && !str_less(ss, *it))
 				{
 					C_Int32 v = first_idx[it - it_st];
-					if (v > 0) pv[i] = v;
+					if (v > 0) pv[i] = v - 1;
 				}
 			}
 			UNPROTECT(1);
@@ -978,7 +920,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SetSpaceAnnotID(SEXP gdsfile, SEXP ID, SEXP RetIdx
 // ================================================================
 
 /// get a working space flag with selected samples and variants
-COREARRAY_DLL_EXPORT SEXP SEQ_GetSpace(SEXP gdsfile, SEXP UseRaw)
+COREARRAY_DLL_LOCAL SEXP SEQ_GetSpace(SEXP gdsfile, SEXP UseRaw)
 {
 	int use_raw_flag = Rf_asLogical(UseRaw);
 	if (use_raw_flag == NA_LOGICAL)
@@ -1001,9 +943,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_GetSpace(SEXP gdsfile, SEXP UseRaw)
 			memcpy(RAW(tmp), Sel.pSample(), n);
 		} else {
 			PROTECT(tmp = NEW_LOGICAL(n));
-			int *p = LOGICAL(tmp);
-			C_BOOL *s = Sel.pSample();
-			for (; n > 0; n--) *p++ = *s++;
+			memcpy(LOGICAL(tmp), Sel.pSample(), n);
 		}
 		SET_ELEMENT(rv_ans, 0, tmp);
 
@@ -1015,9 +955,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_GetSpace(SEXP gdsfile, SEXP UseRaw)
 			memcpy(RAW(tmp), Sel.pVariant(), n);
 		} else {
 			PROTECT(tmp = NEW_LOGICAL(n));
-			int *p = LOGICAL(tmp);
-			C_BOOL *s = Sel.pVariant();
-			for (; n > 0; n--) *p++ = *s++;
+			memcpy(LOGICAL(tmp), Sel.pVariant(), n);
 		}
 		SET_ELEMENT(rv_ans, 1, tmp);
 
@@ -1028,34 +966,6 @@ COREARRAY_DLL_EXPORT SEXP SEQ_GetSpace(SEXP gdsfile, SEXP UseRaw)
 
 		UNPROTECT(4);
 
-	COREARRAY_CATCH
-}
-
-/// get a raw vector for selected samples
-COREARRAY_DLL_EXPORT SEXP SEQ_GetSpaceSample(SEXP gdsfile)
-{
-	COREARRAY_TRY
-		CFileInfo &File = GetFileInfo(gdsfile);
-		size_t n = File.SampleNum();  // # of samples
-		// output
-		PROTECT(rv_ans = NEW_RAW(n));
-		TSelection &Sel = File.Selection();
-		memcpy(RAW(rv_ans), Sel.pSample(), n);
-		UNPROTECT(1);
-	COREARRAY_CATCH
-}
-
-/// get a raw vector for selected variants
-COREARRAY_DLL_EXPORT SEXP SEQ_GetSpaceVariant(SEXP gdsfile)
-{
-	COREARRAY_TRY
-		CFileInfo &File = GetFileInfo(gdsfile);
-		size_t n = File.VariantNum();  // # of variants
-		// output
-		PROTECT(rv_ans = NEW_RAW(n));
-		TSelection &Sel = File.Selection();
-		memcpy(RAW(rv_ans), Sel.pVariant(), n);
-		UNPROTECT(1);
 	COREARRAY_CATCH
 }
 
@@ -1083,13 +993,17 @@ inline static C_BOOL *SKIP_SELECTION(size_t num, C_BOOL *p)
 
 
 /// split the selected variants according to multiple processes
-COREARRAY_DLL_EXPORT SEXP SEQ_SplitSelection(SEXP gdsfile, SEXP split,
+COREARRAY_DLL_LOCAL SEXP SEQ_SplitSelection(SEXP gdsfile, SEXP split,
 	SEXP index, SEXP n_process, SEXP selection_flag)
 {
 	const char *split_str = CHAR(STRING_ELT(split, 0));
-	int Process_Index = Rf_asInteger(index) - 1;  // starting from 0
+	int Process_Index = Rf_asInteger(index);  // starting from 0 in Python
 	int Num_Process = Rf_asInteger(n_process);
 	int SelFlag = Rf_asLogical(selection_flag);
+	if (Num_Process < 1)
+		Rf_error("the number of processes should be > 0.");
+	if ((Process_Index < 0) || (Process_Index >= Num_Process))
+		Rf_error("Invalid index of process.");
 
 	COREARRAY_TRY
 
@@ -1145,8 +1059,8 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SplitSelection(SEXP gdsfile, SEXP split,
 		if (SelFlag == TRUE)
 		{
 			rv_ans = NEW_LOGICAL(SelectCount);
-			int *p = INTEGER(rv_ans);
-			memset((void*)p, 0, sizeof(int) * size_t(SelectCount));
+			C_BOOL *p = LOGICAL(rv_ans);
+			memset((void*)p, 0, size_t(SelectCount));
 			if (Process_Index > 0)
 				p += split[Process_Index-1];
 			for (; ans_n > 0; ans_n--) *p++ = TRUE;
@@ -1158,84 +1072,15 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SplitSelection(SEXP gdsfile, SEXP split,
 }
 
 
-/// split the selected variants according to multiple processes
-COREARRAY_DLL_EXPORT SEXP SEQ_SplitSelectionX(SEXP gdsfile, SEXP index,
-	SEXP split, SEXP sel_idx, SEXP sel_variant, SEXP sel_sample, SEXP bl_size,
-	SEXP selection_flag, SEXP totlen)
-{
-	int job_idx = Rf_asInteger(index) - 1;  // starting from 0
-	const bool split_by_variant = Rf_asLogical(split)==TRUE;
-	const bool sel_flag = Rf_asLogical(selection_flag)==TRUE;
-	const int *p_sel_idx = INTEGER(sel_idx);
-	const int blsize = Rf_asInteger(bl_size);
-	const int tlen = Rf_asInteger(totlen);
-
-	COREARRAY_TRY
-
-		// selection object
-		CFileInfo &File = GetFileInfo(gdsfile);
-		TSelection &s = File.Selection();
-
-		// clear and initialize
-		int ntot;
-		C_BOOL *base_sel, *p_sel;
-		if (split_by_variant)
-		{
-			ntot = File.VariantNum();
-			base_sel = (C_BOOL*)RAW(sel_variant);
-			p_sel = s.pVariant();
-			s.ClearSelectVariant();
-		} else {
-			ntot = File.SampleNum();
-			base_sel = (C_BOOL*)RAW(sel_sample);
-			p_sel = s.pSample();
-			memset(p_sel, 0, ntot);
-		}
-
-		// set selection
-		const int st = p_sel_idx[job_idx] - 1;
-		int n = 0, i = st;
-		for (; n<blsize && i<ntot; i++)
-		{
-			if (base_sel[i])
-				{ p_sel[i] = TRUE; n++; }
-		}
-
-		// finalize
-		if (split_by_variant)
-		{
-			s.varTrueNum = n;
-			s.varStart = st; s.varEnd = i;
-		} else {
-			s.ClearStructSample();
-		}
-
-		// ---------------------------------------------------
-		// output
-		if (sel_flag)
-		{
-			rv_ans = NEW_LOGICAL(tlen);
-			int *p = INTEGER(rv_ans);
-			memset((void*)p, 0, sizeof(int) * size_t(tlen));
-			p += blsize * job_idx;
-			for (; n > 0; n--) *p++ = TRUE;
-		} else {
-			rv_ans = Rf_ScalarInteger(n);
-		}
-
-	COREARRAY_CATCH
-}
-
-
 /// set a working space with selected variant id
-COREARRAY_DLL_EXPORT SEXP SEQ_Summary(SEXP gdsfile, SEXP varname)
+COREARRAY_DLL_LOCAL SEXP SEQ_Summary(SEXP gdsfile, SEXP varname)
 {
 	COREARRAY_TRY
 
 		// the selection
 		CFileInfo &File = GetFileInfo(gdsfile);
 		// the GDS root node
-		PdGDSFolder Root = GDS_R_SEXP2FileRoot(gdsfile);
+		PdGDSFolder Root = File.Root();
 		// the variable name
 		string vn = CHAR(STRING_ELT(varname, 0));
 
@@ -1295,7 +1140,7 @@ static bool chrom_less(const pair<string, int> &a, const pair<string, int> &b)
 
 /// get the number of selected variants per chromosome, using the
 ///     run-length encoding of chromosome instead of reading 'chromosome'
-COREARRAY_DLL_EXPORT SEXP SEQ_SummaryChrom(SEXP gdsfile)
+COREARRAY_DLL_LOCAL SEXP SEQ_SummaryChrom(SEXP gdsfile)
 {
 	COREARRAY_TRY
 
@@ -1332,52 +1177,28 @@ COREARRAY_DLL_EXPORT SEXP SEQ_SummaryChrom(SEXP gdsfile)
 		vector< pair<string, int> > lst(cnt.begin(), cnt.end());
 		std::stable_sort(lst.begin(), lst.end(), chrom_less);
 
-		// output a named integer vector
+		// output a list of the chromosome codes and the numbers of variants
+		//     (a named integer vector in R)
 		const size_t n = lst.size();
-		rv_ans = PROTECT(NEW_INTEGER(n));
+		SEXP val = PROTECT(NEW_INTEGER(n));
 		SEXP nm = PROTECT(NEW_CHARACTER(n));
 		for (size_t k=0; k < n; k++)
 		{
-			INTEGER(rv_ans)[k] = lst[k].second;
+			INTEGER(val)[k] = lst[k].second;
 			const string &s = lst[k].first;
 			SET_STRING_ELT(nm, k, Rf_mkCharLen(s.c_str(), s.size()));
 		}
-		SET_NAMES(rv_ans, nm);
+		rv_ans = NEW_LIST(2);
+		SET_ELEMENT(rv_ans, 0, nm);
+		SET_ELEMENT(rv_ans, 1, val);
 		UNPROTECT(2);
 
 	COREARRAY_CATCH
 }
 
 
-/// get a logical vector with selection
-COREARRAY_DLL_EXPORT SEXP SEQ_SelectFlag(SEXP select, SEXP len)
-{
-	R_len_t n = XLENGTH(select);
-	if (XLENGTH(len) != n)
-		Rf_error("Index variable Rf_error.");
-
-	int *p = INTEGER(len);
-	R_len_t m = 0;
-	for (R_len_t k=n; k > 0; k--, p++)
-	{
-		if (*p > 0) m += *p;
-	}
-
-	SEXP rv_ans = NEW_LOGICAL(m);
-	int *r = INTEGER(rv_ans), *s = INTEGER(select);
-	p = INTEGER(len);
-	for (; n > 0; n--, s++, p++)
-	{
-		for (int k=*p; k > 0; k--)
-			*r++ = *s;
-	}
-
-	return rv_ans;
-}
-
-
 /// require reloading chromosom coding
-COREARRAY_DLL_EXPORT SEXP SEQ_ResetChrom(SEXP gdsfile)
+COREARRAY_DLL_LOCAL SEXP SEQ_ResetChrom(SEXP gdsfile)
 {
 	COREARRAY_TRY
 		CFileInfo &File = GetFileInfo(gdsfile);
@@ -1386,7 +1207,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_ResetChrom(SEXP gdsfile)
 }
 
 /// clear the cached positions when 'position' is changed
-COREARRAY_DLL_EXPORT SEXP SEQ_ResetPosition(SEXP gdsfile)
+COREARRAY_DLL_LOCAL SEXP SEQ_ResetPosition(SEXP gdsfile)
 {
 	COREARRAY_TRY
 		CFileInfo &File = GetFileInfo(gdsfile);
@@ -1397,115 +1218,10 @@ COREARRAY_DLL_EXPORT SEXP SEQ_ResetPosition(SEXP gdsfile)
 
 
 // ===========================================================
-// Initialize the process variables
-// ===========================================================
-
-COREARRAY_DLL_EXPORT SEXP SEQ_SetProcess(SEXP proc_idx, SEXP proc_cnt,
-	SEXP status_fname)
-{
-	// process_index
-	if (!Rf_isNull(proc_idx))
-		*R_Process_Index = Rf_asInteger(proc_idx);
-	// process_count
-	if (!Rf_isNull(proc_cnt))
-		*R_Process_Count = Rf_asInteger(proc_cnt);
-	// process_status_fname
-	if (!Rf_isNull(status_fname))
-	{
-		R_Process_StatusFName.clear();
-		if (Rf_isString(status_fname))
-		{
-			const int n = Rf_length(status_fname);
-			R_Process_StatusFName.resize(n);
-			for (int i=0; i < n; i++)
-			{
-				SEXP s = STRING_ELT(status_fname, i);
-				R_Process_StatusFName[i] = Rf_translateChar(s);
-			}
-		}
-	}
-	// return
-	return R_NilValue;
-}
-
-COREARRAY_DLL_EXPORT SEXP SEQ_SetProcessBlock(SEXP blk_idx, SEXP blk_cnt)
-{
-	// block_index
-	if (!Rf_isNull(blk_idx))
-	{
-		R_Block_Index = Rf_asInteger(blk_idx);
-		if (R_Process_Block_Index)
-			*R_Process_Block_Index = R_Block_Index;
-	}
-	// block_count
-	if (!Rf_isNull(blk_cnt))
-	{
-		R_Block_Count = Rf_asInteger(blk_cnt);
-		if (R_Process_Block_Count)
-			*R_Process_Block_Count = R_Block_Count;
-	}
-	// return
-	return R_NilValue;
-}
-
-
-
-// ===========================================================
-// Get system configuration
-// ===========================================================
-
-COREARRAY_DLL_EXPORT SEXP SEQ_AppendFill(SEXP gdsnode, SEXP val, SEXP cnt)
-{
-	COREARRAY_TRY
-		PdGDSObj obj = GDS_R_SEXP2Obj(gdsnode, FALSE);
-		C_Int64 n = (C_Int64)Rf_asReal(cnt);
-		const ssize_t SIZE = 65536;
-		switch(TYPEOF(val))
-		{
-		case RAWSXP:
-			{
-				vector<C_Int8> buf(SIZE, C_Int8(RAW(val)[0]));
-				for (ssize_t m; n > 0; n -= m)
-				{
-					m = (n <= SIZE) ? n : SIZE;
-					GDS_Array_AppendData(obj, m, &buf[0], svInt8);
-				}
-				break;
-			}
-		case INTSXP:
-			{
-				vector<C_Int32> buf(SIZE, Rf_asInteger(val));
-				for (ssize_t m; n > 0; n -= m)
-				{
-					m = (n <= SIZE) ? n : SIZE;
-					GDS_Array_AppendData(obj, m, &buf[0], svInt32);
-				}
-				break;
-			}
-		case REALSXP:
-			{
-				vector<double> buf(SIZE, Rf_asReal(val));
-				for (ssize_t m; n > 0; n -= m)
-				{
-					m = (n <= SIZE) ? n : SIZE;
-					GDS_Array_AppendData(obj, m, &buf[0], svFloat64);
-				}
-				break;
-			}
-		default:
-			throw ErrSeqArray(
-				"Invalid type of 'elm', it should be raw, int or real");
-		}
-	COREARRAY_CATCH
-}
-
-
-
-// ===========================================================
 // Clear VarMap in a GDS file
 // ===========================================================
 
-COREARRAY_DLL_EXPORT SEXP SEQ_ClearVarMap(SEXP gdsfile)
+COREARRAY_DLL_LOCAL SEXP SEQ_ClearVarMap(SEXP gdsfile)
 {
 	COREARRAY_TRY
 		CFileInfo &File = GetFileInfo(gdsfile);
@@ -1519,7 +1235,7 @@ COREARRAY_DLL_EXPORT SEXP SEQ_ClearVarMap(SEXP gdsfile)
 // ===========================================================
 
 /// the number of alleles per site
-COREARRAY_DLL_EXPORT SEXP SEQ_System()
+COREARRAY_DLL_LOCAL SEXP SEQ_System()
 {
 	COREARRAY_TRY
 
@@ -1616,124 +1332,22 @@ COREARRAY_DLL_EXPORT SEXP SEQ_System()
 
 
 // ===========================================================
-// Debug information
+// Initialize the Python objects when the package is loaded
 // ===========================================================
 
-/// the number of alleles per site
-COREARRAY_DLL_EXPORT SEXP SEQ_Debug(SEXP gdsfile)
+/// vardata: pyseqarray.VarData(length, data) for variable-length data
+/// new_sparse: pyseqarray._new_sparse(x, i, p, nrow, ncol) for a sparse matrix
+COREARRAY_DLL_LOCAL SEXP SEQ_Pkg_Init(SEXP vardata, SEXP new_sparse)
 {
-	COREARRAY_TRY
-		CFileInfo &File = GetFileInfo(gdsfile);
-		int ploidy = File.Ploidy();
-		TSelection &Sel = File.Selection();
-
-		Rprintf("Selected samples:\n");
-		TSelection::TSampStruct *p = Sel.GetStructSample();
-		while (p->length > 0)
-		{
-			Rprintf("    start: %d, length: %d, sel: %p\n",
-				int(p->offset/ploidy), int(p->length/ploidy), p->sel);
-			p++;
-		}
-
-		Rprintf("Selected variants:\n");
-		Sel.GetStructVariant();
-		Rprintf("    start: %d, end: %d, num: %d\n", (int)Sel.varStart,
-			(int)Sel.varEnd, (int)Sel.varTrueNum);
-
-		return R_NilValue;
-	COREARRAY_CATCH
-}
-
-
-
-// ===========================================================
-// Progress object
-// ===========================================================
-
-static void free_progress(SEXP ref)
-{
-    CProgress *obj = (CProgress*)R_ExternalPtrAddr(ref);
-    if (obj) delete obj;
-}
-
-/// Get a progress bar object
-COREARRAY_DLL_EXPORT SEXP SEQ_Progress(SEXP Count, SEXP NProc)
-{
-	C_Int64 TotalCount = (C_Int64)Rf_asReal(Count);
-	if (TotalCount < 0)
-		Rf_error(".seqProgress(): the total number should be >= 0.");
-	int nproc = Rf_asInteger(NProc);
-	if (nproc <= 0)
-		Rf_error(".seqProgress(): the number of processes should be > 0.");
-	COREARRAY_TRY
-		CProgress *obj = new CProgress(TotalCount, NULL, true);
-		rv_ans = PROTECT(R_MakeExternalPtr(obj, R_NilValue, R_NilValue));
-		R_RegisterCFinalizerEx(rv_ans, free_progress, TRUE);
-		Rf_setAttrib(rv_ans, R_ClassSymbol, Rf_mkString("SeqClass_Progress"));
-		UNPROTECT(1);
-	COREARRAY_CATCH
-}
-
-/// Get a progress bar object
-COREARRAY_DLL_EXPORT SEXP SEQ_ProgressAdd(SEXP ref, SEXP inc)
-{
-	if (Rf_isNull(ref)) return R_NilValue;
-	if (!Rf_inherits(ref, "SeqClass_Progress"))
-		Rf_error("the object should be created by .seqProgress()");
-	C_Int64 v = (C_Int64)Rf_asReal(inc);
-	COREARRAY_TRY
-		CProgress *obj = (CProgress*)R_ExternalPtrAddr(ref);
-		if (obj) obj->Forward(v);
-		rv_ans = Rf_ScalarReal(obj->Counter());
-	COREARRAY_CATCH
-}
-
-/// convert seconds to time
-COREARRAY_DLL_EXPORT SEXP SEQ_SecToTime(SEXP second)
-{
-	if (!Rf_isNumeric(second))
-		Rf_error("'second' should be a numeric vector.");
-	const int n = Rf_length(second);
-	const double *s = REAL(second);
-	SEXP ans = NEW_CHARACTER(n);
-	for (int i=0; i < n; i++)
-		SET_STRING_ELT(ans, i, Rf_mkChar(time_str(s[i])));
-	return ans;
-}
-
-
-
-// ===========================================================
-// Initialize R objects when the package is loaded
-// ===========================================================
-
-extern SEXP LANG_NEW_RLE;
-extern SEXP LANG_AS_LIST;
-extern SEXP OBJ_CompressedList;
-
-COREARRAY_DLL_EXPORT SEXP SEQ_Pkg_Init(SEXP dim_name,
-	SEXP proc_cnt, SEXP proc_idx, SEXP block_cnt, SEXP block_idx,
-	SEXP lang_eval, SEXP list_val)
-{
-	// .dim_name
-	R_Geno_Dim2_Name = VECTOR_ELT(dim_name, 0);
-	R_Geno_Dim3_Name = VECTOR_ELT(dim_name, 1);
-	R_Dosage_Name = VECTOR_ELT(dim_name, 2);
-	R_Data_Name = VECTOR_ELT(dim_name, 3);
-	R_Data_Dim2_Name = VECTOR_ELT(dim_name, 4);
-	R_Data_ListClass = VECTOR_ELT(dim_name, 5);
-	// process_count, process_index
-	R_Process_Count = INTEGER(proc_cnt);
-	R_Process_Index = INTEGER(proc_idx);
-	// process_block_count, process_block_index
-	R_Process_Block_Count = INTEGER(block_cnt);
-	R_Process_Block_Index = INTEGER(block_idx);
-	// lang_eval
-	LANG_NEW_RLE = VECTOR_ELT(lang_eval, 0);
-	LANG_AS_LIST = VECTOR_ELT(lang_eval, 1);
-	// Compressed Lists in IRanges
-	OBJ_CompressedList = list_val;
+	if (!PyCallable_Check(vardata.get()) || !PyCallable_Check(new_sparse.get()))
+		Rf_error("SEQ_Pkg_Init() requires callable objects.");
+	// the references are kept until the interpreter exits
+	PyObject *old = Py_VarDataClass;
+	Py_VarDataClass = SEXP(vardata).release();
+	Py_XDECREF(old);
+	old = Py_NewSparseFunc;
+	Py_NewSparseFunc = SEXP(new_sparse).release();
+	Py_XDECREF(old);
 	// return
 	return R_NilValue;
 }
@@ -1741,225 +1355,26 @@ COREARRAY_DLL_EXPORT SEXP SEQ_Pkg_Init(SEXP dim_name,
 
 
 // ===========================================================
-// the initial function when the package is loaded
+// the functions called from Python
 // ===========================================================
 
-COREARRAY_DLL_EXPORT SEXP SEQ_ExternalName0()
-{
-	return R_NilValue;
-}
-
-COREARRAY_DLL_EXPORT SEXP SEQ_ExternalName1(SEXP x)
-{
-	return R_NilValue;
-}
-
-COREARRAY_DLL_EXPORT SEXP SEQ_ExternalName2(SEXP x, SEXP y)
-{
-	return R_NilValue;
-}
-
-COREARRAY_DLL_EXPORT SEXP SEQ_ExternalName3(SEXP x, SEXP y, SEXP z)
-{
-	return R_NilValue;
-}
-
-COREARRAY_DLL_EXPORT SEXP SEQ_ExternalName4(SEXP w, SEXP x, SEXP y, SEXP z)
-{
-	return R_NilValue;
-}
-
-COREARRAY_DLL_EXPORT SEXP SEQ_ExternalName5(SEXP v, SEXP w, SEXP x, SEXP y, SEXP z)
-{
-	return R_NilValue;
-}
-
-
-/// initialize the package
-COREARRAY_DLL_EXPORT void R_init_SeqArray(DllInfo *info)
-{
-	#define CALL(name, num)	   { #name, (DL_FUNC)&name, num }
-
-	extern void Register_SNPRelate_Functions();
-
-	extern SEXP SEQ_GetData(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-	extern SEXP SEQ_ListVarData(SEXP, SEXP);
-	extern SEXP SEQ_ConvBED2GDS(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-	extern SEXP SEQ_MergeAllele(SEXP, SEXP, SEXP, SEXP);
-	extern SEXP SEQ_MergeGeno(SEXP, SEXP, SEXP, SEXP, SEXP);
-	extern SEXP SEQ_MergePhase(SEXP, SEXP, SEXP, SEXP, SEXP);
-	extern SEXP SEQ_MergeInfo(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-	extern SEXP SEQ_MergeFormat(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-	extern SEXP SEQ_BApply_Variant(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-	extern SEXP SEQ_Unit_SlidingWindows(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-	extern SEXP SEQ_FindMatchIndex(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-
-	extern SEXP SEQ_bgzip_create(SEXP);
-	extern SEXP SEQ_bgzip_is(SEXP);
-	extern SEXP SEQ_bgzip_index(SEXP, SEXP);
-	extern SEXP SEQ_bgzip_split(SEXP, SEXP);
-    extern SEXP SEQ_ToVCF_Init(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-    extern SEXP SEQ_ToVCF_Done();
-	extern SEXP SEQ_ToVCF(SEXP);
-	extern SEXP SEQ_ToVCF_Di_WrtFmt(SEXP);
-	extern SEXP SEQ_ToVCF_Haploid(SEXP);
-	extern SEXP SEQ_ToVCF_NoGeno(SEXP);
-	extern SEXP SEQ_VCF_NumLines(SEXP, SEXP, SEXP, SEXP, SEXP);
-	extern SEXP SEQ_VCF_Split(SEXP, SEXP, SEXP, SEXP);
-	extern SEXP SEQ_VCF_Parse(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-
-	// FC_ functions from Methods.cpp
-	extern SEXP FC_Missing_PerVariant(SEXP);
-	extern SEXP FC_Missing_PerSamp(SEXP, SEXP);
-	extern SEXP FC_Missing_DS_PerSamp(SEXP, SEXP, SEXP);
-	extern SEXP FC_Missing_SampVariant(SEXP, SEXP);
-	extern SEXP FC_Missing_DS_SampVariant(SEXP, SEXP, SEXP);
-	extern SEXP FC_AF_SetIndex(SEXP, SEXP, SEXP);
-	extern SEXP FC_AF_SetAllele(SEXP, SEXP, SEXP);
-	extern SEXP FC_AF_List(SEXP);
-	extern SEXP FC_AF_Ref(SEXP);
-	extern SEXP FC_AF_DS_Ref(SEXP);
-	extern SEXP FC_AF_Index(SEXP);
-	extern SEXP FC_AF_DS_Index(SEXP);
-	extern SEXP FC_AF_Allele(SEXP);
-	extern SEXP FC_AF_DS_Allele(SEXP);
-	extern SEXP FC_AC_Ref(SEXP);
-	extern SEXP FC_AC_DS_Ref(SEXP);
-	extern SEXP FC_AC_Index(SEXP);
-	extern SEXP FC_AC_DS_Index(SEXP);
-	extern SEXP FC_AC_Allele(SEXP);
-	extern SEXP FC_AC_DS_Allele(SEXP);
-	extern SEXP FC_AlleleCount(SEXP);
-	extern SEXP FC_AF_AC_MISS_Init(SEXP, SEXP, SEXP, SEXP);
-	extern SEXP FC_AF_AC_MISS_Geno(SEXP);
-	extern SEXP FC_AF_AC_MISS_DS(SEXP);
-	extern SEXP FC_DigestInit(SEXP);
-	extern SEXP FC_DigestDone(SEXP);
-	extern SEXP FC_DigestScan(SEXP);
-	extern SEXP FC_InitPackedGeno(SEXP);
-	extern SEXP FC_SetPackedGenoSxV(SEXP);
-	extern SEXP FC_SetPackedGenoVxS(SEXP);
-	extern SEXP FC_SetPackedGenoSubsetSxV(SEXP, SEXP, SEXP, SEXP);
-	extern SEXP FC_SetPackedGenoSubsetVxS(SEXP, SEXP, SEXP, SEXP);
-	
-	// FC_ functions from ConvToGDS.cpp
-	extern SEXP FC_GDS2BED(SEXP);
-	extern SEXP FC_SNP2GDS_Ref(SEXP);
-	extern SEXP FC_SNP2GDS(SEXP);
-	extern SEXP FC_Dosage2GDS(SEXP);
-	extern SEXP FC_GDS2SNP(SEXP);
-	extern SEXP FC_SetNumSamp(SEXP);
-	extern SEXP FC_GDS2Dosage(SEXP);
-
-	// test_ functions from pkg_test.cpp
-	extern SEXP test_array_popcnt32(SEXP);
-	extern SEXP test_array_popcnt64(SEXP, SEXP);
-	extern SEXP test_byte_count(SEXP, SEXP);
-	extern SEXP test_int8_replace(SEXP, SEXP, SEXP, SEXP);
-	extern SEXP test_int32_count(SEXP, SEXP, SEXP);
-	extern SEXP test_i8_count(SEXP, SEXP, SEXP);
-	extern SEXP test_int32_count2(SEXP, SEXP, SEXP, SEXP);
-	extern SEXP test_int8_count2(SEXP, SEXP, SEXP, SEXP);
-	extern SEXP test_int32_count3(SEXP, SEXP, SEXP, SEXP, SEXP);
-	extern SEXP test_int8_count3(SEXP, SEXP, SEXP, SEXP, SEXP);
-	extern SEXP test_int32_replace(SEXP, SEXP, SEXP, SEXP);
-	extern SEXP test_position_index(SEXP, SEXP);
-
-	static R_CallMethodDef callMethods[] =
-	{
-		CALL(SEQ_Pkg_Init, 7),
-		CALL(SEQ_ExternalName0, 0),         CALL(SEQ_ExternalName1, 1),
-		CALL(SEQ_ExternalName2, 2),         CALL(SEQ_ExternalName3, 3),
-		CALL(SEQ_ExternalName4, 4),         CALL(SEQ_ExternalName5, 5),
-
-		CALL(SEQ_File_Init, 1),             CALL(SEQ_File_Done, 1),
-		CALL(SEQ_FilterPushEmpty, 1),       CALL(SEQ_FilterPushLast, 1),
-		CALL(SEQ_FilterPop, 1),
-
-		CALL(SEQ_MergeAllele, 4),           CALL(SEQ_MergeGeno, 5),
-		CALL(SEQ_MergePhase, 5),            CALL(SEQ_MergeInfo, 6),
-		CALL(SEQ_MergeFormat, 6),
-
-		CALL(SEQ_SetSpaceSample, 4),        CALL(SEQ_SetSpaceSample2, 5),
-		CALL(SEQ_SetSpaceVariant, 4),       CALL(SEQ_SetSpaceVariant2, 5),
-		CALL(SEQ_GetSortedIndex, 2),
-		CALL(SEQ_SetSpaceChrom, 7),         CALL(SEQ_SetSpaceAnnotID, 4),
-
-		CALL(SEQ_SplitSelection, 5),        CALL(SEQ_SplitSelectionX, 9),
-		CALL(SEQ_GetSpace, 2),
-		CALL(SEQ_GetSpaceSample, 1),        CALL(SEQ_GetSpaceVariant, 1),
-
-		CALL(SEQ_Summary, 2),               CALL(SEQ_SummaryChrom, 1),
-		CALL(SEQ_System, 0),
-
-		CALL(SEQ_GetData, 6),               CALL(SEQ_ListVarData, 2),
-		CALL(SEQ_Apply_Sample, 7),          CALL(SEQ_Apply_Variant, 7),
-		CALL(SEQ_BApply_Variant, 7),        CALL(SEQ_Unit_SlidingWindows, 7),
-		CALL(SEQ_FindMatchIndex, 9),
-
-		CALL(SEQ_ConvBED2GDS, 6),
-		CALL(SEQ_SelectFlag, 2),            CALL(SEQ_ResetChrom, 1),
-		CALL(SEQ_ResetPosition, 1),
-
-		CALL(SEQ_SetProcess, 3),            CALL(SEQ_SetProcessBlock, 2),
-		CALL(SEQ_AppendFill, 3),
-		CALL(SEQ_ClearVarMap, 1),
-
-		CALL(SEQ_bgzip_create, 1),        CALL(SEQ_bgzip_is, 1),
-		CALL(SEQ_bgzip_index, 2),         CALL(SEQ_bgzip_split, 2),
-		CALL(SEQ_ToVCF_Init, 6),            CALL(SEQ_ToVCF_Done, 0),
-		CALL(SEQ_ToVCF, 1),                 CALL(SEQ_ToVCF_Di_WrtFmt, 1),
-		CALL(SEQ_ToVCF_Haploid, 1),         CALL(SEQ_ToVCF_NoGeno, 1),
-		CALL(SEQ_VCF_NumLines, 5),          CALL(SEQ_VCF_Split, 4),
-		CALL(SEQ_VCF_Parse, 6),
-		CALL(SEQ_SecToTime, 1),
-
-		CALL(SEQ_Progress, 2),              CALL(SEQ_ProgressAdd, 2),
-		CALL(SEQ_Debug, 1),
-
-		// FC_ functions from Methods.cpp
-		CALL(FC_Missing_PerVariant, 1),     CALL(FC_Missing_PerSamp, 2),
-		CALL(FC_Missing_DS_PerSamp, 3),     CALL(FC_Missing_SampVariant, 2),
-		CALL(FC_Missing_DS_SampVariant, 3),
-		CALL(FC_AF_SetIndex, 3),            CALL(FC_AF_SetAllele, 3),
-		CALL(FC_AF_List, 1),                CALL(FC_AF_Ref, 1),
-		CALL(FC_AF_DS_Ref, 1),              CALL(FC_AF_Index, 1),
-		CALL(FC_AF_DS_Index, 1),            CALL(FC_AF_Allele, 1),
-		CALL(FC_AF_DS_Allele, 1),
-		CALL(FC_AC_Ref, 1),                 CALL(FC_AC_DS_Ref, 1),
-		CALL(FC_AC_Index, 1),               CALL(FC_AC_DS_Index, 1),
-		CALL(FC_AC_Allele, 1),              CALL(FC_AC_DS_Allele, 1),
-		CALL(FC_AlleleCount, 1),
-		CALL(FC_AF_AC_MISS_Init, 4),        CALL(FC_AF_AC_MISS_Geno, 1),
-		CALL(FC_AF_AC_MISS_DS, 1),
-		CALL(FC_DigestInit, 1),             CALL(FC_DigestDone, 1),
-		CALL(FC_DigestScan, 1),
-		CALL(FC_InitPackedGeno, 1),         CALL(FC_SetPackedGenoSxV, 1),
-		CALL(FC_SetPackedGenoVxS, 1),
-		CALL(FC_SetPackedGenoSubsetSxV, 4), CALL(FC_SetPackedGenoSubsetVxS, 4),
-
-		// FC_ functions from ConvToGDS.cpp
-		CALL(FC_GDS2BED, 1),                CALL(FC_SNP2GDS_Ref, 1),
-		CALL(FC_SNP2GDS, 1),                CALL(FC_Dosage2GDS, 1),
-		CALL(FC_GDS2SNP, 1),                CALL(FC_SetNumSamp, 1),
-		CALL(FC_GDS2Dosage, 1),
-
-		// test_ functions from pkg_test.cpp
-		CALL(test_array_popcnt32, 1),       CALL(test_array_popcnt64, 2),
-		CALL(test_byte_count, 2),           CALL(test_int8_replace, 4),
-		CALL(test_int32_count, 3),          CALL(test_i8_count, 3),
-		CALL(test_int32_count2, 4),         CALL(test_int8_count2, 4),
-		CALL(test_int32_count3, 5),         CALL(test_int8_count3, 5),
-		CALL(test_int32_replace, 4),        CALL(test_position_index, 2),
-
-		{ NULL, NULL, 0 }
-	};
-
-	R_registerRoutines(info, NULL, callMethods, NULL, NULL);
-	R_useDynamicSymbols(info, FALSE);
-
-	Register_SNPRelate_Functions();
-	Init_GDS_Routines();
-}
-
-} // extern "C"
+PY_EXPORT1(SEQ_File_Init)
+PY_EXPORT1(SEQ_File_Done)
+PY_EXPORT1(SEQ_FilterPushEmpty)
+PY_EXPORT1(SEQ_FilterPushLast)
+PY_EXPORT1(SEQ_FilterPop)
+PY_EXPORT4(SEQ_SetSpaceSample)
+PY_EXPORT5(SEQ_SetSpaceSample2)
+PY_EXPORT4(SEQ_SetSpaceVariant)
+PY_EXPORT5(SEQ_SetSpaceVariant2)
+PY_EXPORT7(SEQ_SetSpaceChrom)
+PY_EXPORT4(SEQ_SetSpaceAnnotID)
+PY_EXPORT2(SEQ_GetSpace)
+PY_EXPORT5(SEQ_SplitSelection)
+PY_EXPORT2(SEQ_Summary)
+PY_EXPORT1(SEQ_SummaryChrom)
+PY_EXPORT1(SEQ_ResetChrom)
+PY_EXPORT1(SEQ_ResetPosition)
+PY_EXPORT1(SEQ_ClearVarMap)
+PY_EXPORT0(SEQ_System)
+PY_EXPORT2(SEQ_Pkg_Init)

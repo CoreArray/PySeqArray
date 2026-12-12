@@ -20,8 +20,6 @@
 // If not, see <http://www.gnu.org/licenses/>.
 
 #include "Index.h"
-#include <Rdefines.h>
-#include <R_ext/Rdynload.h>
 #include <string>
 #include <vector>
 
@@ -29,76 +27,7 @@ using namespace std;
 using namespace SeqArray;
 
 
-// used in FC_SetPackedGenoSxV() and FC_SetPackedGenoVxS()
-
-static inline unsigned char g2b(Rbyte g)
-{
-	// since Rbyte is unsigned
-	return (g<=2) ? g : 3;
-}
-
-static inline unsigned char g2b(int g)
-{
-	return (0<=g && g<=2) ? g : 3;
-}
-
-static inline unsigned char g2b(double g)
-{
-	return R_FINITE(g) ? g2b((int)round(g)) : 3;
-}
-
-template<typename TYPE>
-	static void packed_geno_SxV(Rbyte *p, TYPE *s, size_t n)
-{
-	unsigned char b0, b1, b2, b3;
-	for (; n >= 4; n-=4, s+=4)
-	{
-		b0 = g2b(s[0]); b1 = g2b(s[1]); b2 = g2b(s[2]); b3 = g2b(s[3]);
-		*p++ = b0 | (b1<<2) | (b2<<4) | (b3<<6);
-	}
-	switch (n)
-	{
-	case 3:
-		b0 = g2b(s[0]); b1 = g2b(s[1]); b2 = g2b(s[2]);
-		*p++ = b0 | (b1<<2) | (b2<<4) | 0xC0;  // 0xC0 = (0x03<<6);
-		break;
-	case 2:
-		b0 = g2b(s[0]); b1 = g2b(s[1]);
-		*p++ = b0 | (b1<<2) | 0xF0;  // (0x03<<4) | (0x03<<6);
-		break;
-	case 1:
-		b0 = g2b(s[0]);
-		*p++ = b0 | 0xFC;  // (0x03<<2) | (0x03<<4) | (0x03<<6);
-	}
-}
-
-
-template<typename TYPE>
-	static void packed_geno_VxS(Rbyte *p, TYPE *s, size_t n, size_t m,
-		unsigned char bit_shift)
-{
-	bit_shift *= 2;  // since bit_shift is 0, 1, 2 or 3
-	const unsigned char mask = ~((0x03 << bit_shift));
-	for (size_t i=0; i < n; i++, p+=m)
-	{
-		unsigned char b = g2b(s[i]);
-		*p = ((*p) & mask) | (b << bit_shift);
-	}
-}
-
-static void packed_geno_VxS_missing(Rbyte *p, size_t n, size_t m,
-	unsigned char bit_shift)
-{
-	bit_shift *= 2;  // since bit_shift is 0, 1, 2 or 3
-	const unsigned char mask = (0x03 << bit_shift);
-	for (size_t i=0; i < n; i++, p+=m) *p |= mask;
-}
-
-
 // ======================================================================
-
-extern "C"
-{
 
 static const char *ERR_DS_TYPE = "Invalid type of dosage.";
 static const char *ERR_DS_DIM  = "Invalid dimension of dosage.";
@@ -119,7 +48,7 @@ static void get_ds_n_m(SEXP DS, int &n, int &m)
 // ======================================================================
 
 /// Calculate the missing rate per variant
-COREARRAY_DLL_EXPORT SEXP FC_Missing_PerVariant(SEXP Geno)
+COREARRAY_DLL_LOCAL SEXP FC_Missing_PerVariant(SEXP Geno)
 {
 	size_t n = XLENGTH(Geno), n_miss;
 	switch (TYPEOF(Geno))
@@ -137,7 +66,7 @@ COREARRAY_DLL_EXPORT SEXP FC_Missing_PerVariant(SEXP Geno)
 }
 
 /// Calculate the missing rate per sample
-COREARRAY_DLL_EXPORT SEXP FC_Missing_PerSamp(SEXP Geno, SEXP sum)
+COREARRAY_DLL_LOCAL SEXP FC_Missing_PerSamp(SEXP Geno, SEXP sum)
 {
 	SEXP dm = GET_DIM(Geno);
 	if (Rf_isNull(dm) || XLENGTH(dm) != 2)
@@ -167,7 +96,7 @@ COREARRAY_DLL_EXPORT SEXP FC_Missing_PerSamp(SEXP Geno, SEXP sum)
 }
 
 /// Calculate the missing rate per sample for annotation/format/DS
-COREARRAY_DLL_EXPORT SEXP FC_Missing_DS_PerSamp(SEXP DS, SEXP sum, SEXP tmp)
+COREARRAY_DLL_LOCAL SEXP FC_Missing_DS_PerSamp(SEXP DS, SEXP sum, SEXP tmp)
 {
 	int num_samp = XLENGTH(sum), n, m;
 	get_ds_n_m(DS, n, m);
@@ -213,7 +142,7 @@ COREARRAY_DLL_EXPORT SEXP FC_Missing_DS_PerSamp(SEXP DS, SEXP sum, SEXP tmp)
 }
 
 /// Calculate the missing rate per sample and variant
-COREARRAY_DLL_EXPORT SEXP FC_Missing_SampVariant(SEXP Geno, SEXP sum)
+COREARRAY_DLL_LOCAL SEXP FC_Missing_SampVariant(SEXP Geno, SEXP sum)
 {
 	SEXP dm = GET_DIM(Geno);
 	if (Rf_isNull(dm) || XLENGTH(dm) != 2)
@@ -243,7 +172,7 @@ COREARRAY_DLL_EXPORT SEXP FC_Missing_SampVariant(SEXP Geno, SEXP sum)
 }
 
 /// Calculate the missing rate per sample and variant
-COREARRAY_DLL_EXPORT SEXP FC_Missing_DS_SampVariant(SEXP DS, SEXP sum, SEXP tmp)
+COREARRAY_DLL_LOCAL SEXP FC_Missing_DS_SampVariant(SEXP DS, SEXP sum, SEXP tmp)
 {
 	int num_samp = XLENGTH(sum), n, m;
 	get_ds_n_m(DS, n, m);
@@ -297,20 +226,27 @@ COREARRAY_DLL_EXPORT SEXP FC_Missing_DS_SampVariant(SEXP DS, SEXP sum, SEXP tmp)
 
 static int  AFreq_Index  = 0;
 static int* AFreq_RefPtr = NULL;
-static SEXP AFreq_Allele = NULL;
+// the handles are allocated on the heap and never destroyed, since the Python
+// objects can not be released after the interpreter exits
+static SEXP &AFreq_RefObj = *(new SEXP);  //< the owner of AFreq_RefPtr
+static SEXP &AFreq_Allele = *(new SEXP);
 static bool AFreq_Minor  = false;  //< true for return MAF/MAC
 static int  AFreq_Ploidy = 0;      //< ploidy, e.g., 2 by default
 
 /// Set the reference allele with an index
-COREARRAY_DLL_EXPORT SEXP FC_AF_SetIndex(SEXP idx, SEXP minor, SEXP ploidy)
+COREARRAY_DLL_LOCAL SEXP FC_AF_SetIndex(SEXP idx, SEXP minor, SEXP ploidy)
 {
-	if (XLENGTH(idx) == 1)
+	if (!PyIsArray(idx) || (XLENGTH(idx) == 1))
 	{
 		AFreq_Index = Rf_asInteger(idx);
 		AFreq_RefPtr = NULL;
+		AFreq_RefObj = R_NilValue;
 	} else {
+		if (!Rf_isInteger(idx))
+			throw ErrSeqArray("the indices of alleles should be int32.");
 		AFreq_Index = 0;
 		AFreq_RefPtr = INTEGER(idx);
+		AFreq_RefObj = idx;
 	}
 	AFreq_Minor = (Rf_asLogical(minor)==TRUE);
 	AFreq_Ploidy = Rf_asInteger(ploidy);
@@ -318,8 +254,10 @@ COREARRAY_DLL_EXPORT SEXP FC_AF_SetIndex(SEXP idx, SEXP minor, SEXP ploidy)
 }
 
 /// Set the reference allele with string
-COREARRAY_DLL_EXPORT SEXP FC_AF_SetAllele(SEXP allele, SEXP minor, SEXP ploidy)
+COREARRAY_DLL_LOCAL SEXP FC_AF_SetAllele(SEXP allele, SEXP minor, SEXP ploidy)
 {
+	if (!Rf_isNull(allele) && !(PyIsArray(allele) && Rf_isString(allele)))
+		throw ErrSeqArray("the alleles should be an array of str.");
 	AFreq_Allele = allele;
 	AFreq_Index = 0;
 	AFreq_Minor = (Rf_asLogical(minor)==TRUE);
@@ -330,7 +268,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AF_SetAllele(SEXP allele, SEXP minor, SEXP ploidy)
 // ========
 
 /// Get a list of allele frequencies
-COREARRAY_DLL_EXPORT SEXP FC_AF_List(SEXP List)
+COREARRAY_DLL_LOCAL SEXP FC_AF_List(SEXP List)
 {
 	SEXP Geno = VECTOR_ELT(List, 0);
 	const size_t N = XLENGTH(Geno);
@@ -406,7 +344,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AF_List(SEXP List)
 }
 
 /// Get reference allele frequency
-COREARRAY_DLL_EXPORT SEXP FC_AF_Ref(SEXP Geno)
+COREARRAY_DLL_LOCAL SEXP FC_AF_Ref(SEXP Geno)
 {
 	const size_t N = XLENGTH(Geno);
 	size_t n, m;
@@ -440,7 +378,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AF_Ref(SEXP Geno)
 	}
 
 /// Get reference allele frequency from dosage
-COREARRAY_DLL_EXPORT SEXP FC_AF_DS_Ref(SEXP DS)
+COREARRAY_DLL_LOCAL SEXP FC_AF_DS_Ref(SEXP DS)
 {
 	int n, m, num=0;
 	get_ds_n_m(DS, n, m);
@@ -468,7 +406,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AF_DS_Ref(SEXP DS)
 }
 
 /// Get allele frequency
-COREARRAY_DLL_EXPORT SEXP FC_AF_Index(SEXP List)
+COREARRAY_DLL_LOCAL SEXP FC_AF_Index(SEXP List)
 {
 	SEXP Geno = VECTOR_ELT(List, 0);
 	const int nAllele = Rf_asInteger(VECTOR_ELT(List, 1));
@@ -497,7 +435,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AF_Index(SEXP List)
 }
 
 /// Get allele frequency
-COREARRAY_DLL_EXPORT SEXP FC_AF_DS_Index(SEXP List)
+COREARRAY_DLL_LOCAL SEXP FC_AF_DS_Index(SEXP List)
 {
 	SEXP DS = VECTOR_ELT(List, 0);
 	const int A = (AFreq_RefPtr==NULL) ?
@@ -535,7 +473,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AF_DS_Index(SEXP List)
 }
 
 /// Get allele frequency
-COREARRAY_DLL_EXPORT SEXP FC_AF_Allele(SEXP List)
+COREARRAY_DLL_LOCAL SEXP FC_AF_Allele(SEXP List)
 {
 	SEXP Ref = STRING_ELT(AFreq_Allele, AFreq_Index++);
 	int A = -1;
@@ -568,7 +506,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AF_Allele(SEXP List)
 }
 
 /// Get allele frequency
-COREARRAY_DLL_EXPORT SEXP FC_AF_DS_Allele(SEXP List)
+COREARRAY_DLL_LOCAL SEXP FC_AF_DS_Allele(SEXP List)
 {
 	SEXP Ref = STRING_ELT(AFreq_Allele, AFreq_Index++);
 	int A = -1;
@@ -610,7 +548,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AF_DS_Allele(SEXP List)
 // ======================================================================
 
 /// Get reference allele count
-COREARRAY_DLL_EXPORT SEXP FC_AC_Ref(SEXP Geno)
+COREARRAY_DLL_LOCAL SEXP FC_AC_Ref(SEXP Geno)
 {
 	const size_t N = XLENGTH(Geno);
 	size_t n, m;
@@ -627,7 +565,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AC_Ref(SEXP Geno)
 }
 
 /// Get reference allele count from dosage
-COREARRAY_DLL_EXPORT SEXP FC_AC_DS_Ref(SEXP DS)
+COREARRAY_DLL_LOCAL SEXP FC_AC_DS_Ref(SEXP DS)
 {
 	int n, m, num=0;
 	get_ds_n_m(DS, n, m);
@@ -656,7 +594,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AC_DS_Ref(SEXP DS)
 }
 
 /// Get allele count from the reference allele index
-COREARRAY_DLL_EXPORT SEXP FC_AC_Index(SEXP List)
+COREARRAY_DLL_LOCAL SEXP FC_AC_Index(SEXP List)
 {
 	SEXP Geno = VECTOR_ELT(List, 0);
 	const int nAllele = Rf_asInteger(VECTOR_ELT(List, 1));
@@ -686,7 +624,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AC_Index(SEXP List)
 }
 
 /// Get allele count from dosage and the reference allele index
-COREARRAY_DLL_EXPORT SEXP FC_AC_DS_Index(SEXP List)
+COREARRAY_DLL_LOCAL SEXP FC_AC_DS_Index(SEXP List)
 {
 	SEXP DS = VECTOR_ELT(List, 0);
 	const int A = (AFreq_RefPtr==NULL) ?
@@ -724,12 +662,13 @@ COREARRAY_DLL_EXPORT SEXP FC_AC_DS_Index(SEXP List)
 }
 
 /// Get allele count for a given allele
-COREARRAY_DLL_EXPORT SEXP FC_AC_Allele(SEXP List)
+COREARRAY_DLL_LOCAL SEXP FC_AC_Allele(SEXP List)
 {
 	SEXP Geno = VECTOR_ELT(List, 0);
-	int A = GetIndexOfAllele(
-		CHAR(STRING_ELT(AFreq_Allele, AFreq_Index++)),
-		CHAR(STRING_ELT(VECTOR_ELT(List, 1), 0)));
+	SEXP Ref = STRING_ELT(AFreq_Allele, AFreq_Index++);
+	int A = -1;
+	if (Ref != NA_STRING)
+		A = GetIndexOfAllele(CHAR(Ref), CHAR(STRING_ELT(VECTOR_ELT(List, 1), 0)));
 
 	int ans = NA_INTEGER;
 	if (A >= 0)
@@ -763,7 +702,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AC_Allele(SEXP List)
 }
 
 /// Get allele count
-COREARRAY_DLL_EXPORT SEXP FC_AC_DS_Allele(SEXP List)
+COREARRAY_DLL_LOCAL SEXP FC_AC_DS_Allele(SEXP List)
 {
 	SEXP Ref = STRING_ELT(AFreq_Allele, AFreq_Index++);
 	int A = -1;
@@ -805,7 +744,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AC_DS_Allele(SEXP List)
 // ======================================================================
 
 /// Get a list of allele counts
-COREARRAY_DLL_EXPORT SEXP FC_AlleleCount(SEXP List)
+COREARRAY_DLL_LOCAL SEXP FC_AlleleCount(SEXP List)
 {
 	SEXP Geno = VECTOR_ELT(List, 0);
 	const size_t N = XLENGTH(Geno);
@@ -874,7 +813,7 @@ static inline void swap(double &v1, double &v2)
 }
 
 /// Initialize maf/mac/missing internal variable
-COREARRAY_DLL_EXPORT SEXP FC_AF_AC_MISS_Init(SEXP M_3n, SEXP ploidy,
+COREARRAY_DLL_LOCAL SEXP FC_AF_AC_MISS_Init(SEXP M_3n, SEXP ploidy,
 	SEXP minor, SEXP alt)
 {
 	af_ac_miss_ptr = REAL(M_3n);  // M_3n is a matrix with three rows
@@ -886,7 +825,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AF_AC_MISS_Init(SEXP M_3n, SEXP ploidy,
 }
 
 /// Get MAF/MAC/missing rate from integer genotypes
-COREARRAY_DLL_EXPORT SEXP FC_AF_AC_MISS_Geno(SEXP Geno)
+COREARRAY_DLL_LOCAL SEXP FC_AF_AC_MISS_Geno(SEXP Geno)
 {
 	const size_t N = XLENGTH(Geno);
 	size_t n0, nmiss;
@@ -918,7 +857,7 @@ COREARRAY_DLL_EXPORT SEXP FC_AF_AC_MISS_Geno(SEXP Geno)
 }
 
 /// Get AF/AC/missing rate from dosages
-COREARRAY_DLL_EXPORT SEXP FC_AF_AC_MISS_DS(SEXP DS)
+COREARRAY_DLL_LOCAL SEXP FC_AF_AC_MISS_DS(SEXP DS)
 {
 	int n, m, num=0;
 	get_ds_n_m(DS, n, m);
@@ -960,250 +899,6 @@ COREARRAY_DLL_EXPORT SEXP FC_AF_AC_MISS_DS(SEXP DS)
 
 
 // ======================================================================
-// ======================================================================
-
-static const char *pkg_digest = "digest";
-static int digest_data_type = -1;
-
-#define PKG_LOAD(name)	\
-	{ \
-		DL_FUNC f =  R_FindSymbol(#name, pkg_digest, NULL); \
-		if (!f) \
-			Rf_error("No function '%s' in the %s package", #name, pkg_digest); \
-		memcpy(&name, &f, sizeof(f)); \
-	}
-
-typedef struct _md5_context
-{
-	C_UInt32 total[2];
-	C_UInt32 state[4];
-	C_UInt8  buffer[64];
-	char tmp[1024];
-} md5_context;
-
-
-static void (*md5_starts)(md5_context*) = NULL;
-static void (*md5_update)(md5_context*, void*, C_UInt32) = NULL;
-static void (*md5_finish)(md5_context*, C_UInt8[16]) = NULL;
-static md5_context md5_ctx;
-
-/// Initialize digest method
-COREARRAY_DLL_EXPORT SEXP FC_DigestInit(SEXP Algo)
-{
-	digest_data_type = -1;
-	if (!md5_starts) PKG_LOAD(md5_starts);
-	if (!md5_update) PKG_LOAD(md5_update);
-	if (!md5_finish) PKG_LOAD(md5_finish);
-	(*md5_starts)(&md5_ctx);
-	return R_NilValue;
-}
-
-/// Finalize digest method
-COREARRAY_DLL_EXPORT SEXP FC_DigestDone(SEXP Algo)
-{
-	C_UInt8 digest[16];
-	(*md5_finish)(&md5_ctx, digest);
-
-	int Len = sizeof(digest);
-	char buffer[1024 + 1];
-	char *p = buffer;
-	C_UInt8 *Code = digest;
-	for (; Len > 0; Code++, Len--)
-	{
-		C_UInt8 v1 = (*Code) & 0x0F;
-		C_UInt8 v2 = (*Code) >> 4;
-		*p++ = (v2 < 10) ? (v2 + '0') : (v2 - 10 + 'a');
-		*p++ = (v1 < 10) ? (v1 + '0') : (v1 - 10 + 'a');
-	}
-	*p = 0;
-
-	return Rf_mkString(buffer);
-}
-
-/// Applied digest function
-COREARRAY_DLL_EXPORT SEXP FC_DigestScan(SEXP Data)
-{
-	if (digest_data_type < 0)
-	{
-		if (TYPEOF(Data) == RAWSXP)
-			digest_data_type = 0;
-		else if (TYPEOF(Data) == INTSXP)
-			digest_data_type = !Rf_inherits(Data, "factor") ? 1 : 2;
-		else if (Rf_isLogical(Data))
-			digest_data_type = 3;
-		else if (Rf_isReal(Data))
-			digest_data_type = 4;
-		else if (Rf_isString(Data))
-			digest_data_type = 5;
-		else if (!Rf_isNull(Data))
-			Rf_error("Not support data type.");
-	}
-	switch (digest_data_type)
-	{
-		case 0:
-			(*md5_update)(&md5_ctx, RAW(Data), XLENGTH(Data));
-			break;
-		case 1:
-			(*md5_update)(&md5_ctx, INTEGER(Data), XLENGTH(Data)*sizeof(int));
-			break;
-		case 2:
-			{
-				int *p = INTEGER(Data);
-				SEXP ls = Rf_getAttrib(Data, R_LevelsSymbol);
-				int nls = LENGTH(ls);
-				for (size_t n=XLENGTH(Data); n > 0; n--, p++)
-				{
-					const char *s;
-					if ((0 < *p) && (*p <= nls))
-						s = CHAR(STRING_ELT(ls, *p - 1));
-					else
-						s = "";
-					(*md5_update)(&md5_ctx, (void*)s, strlen(s)+1);
-				}
-			}
-			break;
-		case 3:
-			(*md5_update)(&md5_ctx, LOGICAL(Data), XLENGTH(Data)*sizeof(int));
-			break;
-		case 4:
-			(*md5_update)(&md5_ctx, REAL(Data), XLENGTH(Data)*sizeof(double));
-			break;
-		case 5:
-			{
-				const size_t n = XLENGTH(Data);
-				for (size_t i=0; i < n; i++)
-				{
-					const char *s = CHAR(STRING_ELT(Data, i));
-					(*md5_update)(&md5_ctx, (void*)s, strlen(s)+1);
-				}
-			}
-	}
-
-	return R_NilValue;
-}
-
-
-// ======================================================================
-
-static Rbyte *geno_raw_ptr = NULL;
-static size_t geno_nrow = 0;
-static size_t geno_ncol = 0;
-static size_t geno_index = 0;
-
-static const char *ERR_PACKED_GENO_N =
-	"Internal error: store genotype in packed raw format!";
-static const char *ERR_PACKED_GENO_TYPE =
-	"Internal error: invalid data type of dosage!";
-
-/// initialize the packed raw genotype matrix
-COREARRAY_DLL_EXPORT SEXP FC_InitPackedGeno(SEXP geno)
-{
-	geno_raw_ptr = RAW(geno);
-	const int *dm = INTEGER(GET_DIM(geno));
-	geno_nrow = dm[0];
-	geno_ncol = dm[1];
-	geno_index = 0;
-	return R_NilValue;
-}
-
-/// store dosage in a 2-bit packed matrix (sample by variant)
-COREARRAY_DLL_EXPORT SEXP FC_SetPackedGenoSxV(SEXP dosage)
-{
-	Rbyte *p = geno_raw_ptr + geno_nrow * geno_index;
-	if (!Rf_isNull(dosage))
-	{
-		size_t n = Rf_xlength(dosage);
-		if (n > geno_nrow*4) Rf_error("%s", ERR_PACKED_GENO_N);
-		switch (TYPEOF(dosage))
-		{
-		case RAWSXP:
-			packed_geno_SxV<Rbyte>(p, RAW(dosage), n);
-			break;
-		case INTSXP:
-			packed_geno_SxV<int>(p, INTEGER(dosage), n);
-			break;
-		case REALSXP:
-			packed_geno_SxV<double>(p, REAL(dosage), n);
-			break;
-		default:
-			Rf_error("%s", ERR_PACKED_GENO_TYPE);
-		}
-	} else {
-		memset(p, 0xFF, geno_nrow);
-	}
-	geno_index ++;
-	return R_NilValue;
-}
-
-/// store dosage in a 2-bit packed matrix (variant by sample)
-COREARRAY_DLL_EXPORT SEXP FC_SetPackedGenoVxS(SEXP dosage)
-{
-	Rbyte *p = geno_raw_ptr + (geno_index >> 2);
-	unsigned char bit_shift = geno_index & 0x03;
-	if (!Rf_isNull(dosage))
-	{
-		size_t n = Rf_xlength(dosage);
-		if (n != geno_ncol) Rf_error("%s", ERR_PACKED_GENO_N);
-		switch (TYPEOF(dosage))
-		{
-		case RAWSXP:
-			packed_geno_VxS<Rbyte>(p, RAW(dosage), n, geno_nrow, bit_shift);
-			break;
-		case INTSXP:
-			packed_geno_VxS<int>(p, INTEGER(dosage), n, geno_nrow, bit_shift);
-			break;
-		case REALSXP:
-			packed_geno_VxS<double>(p, REAL(dosage), n, geno_nrow, bit_shift);
-			break;
-		default:
-			Rf_error("%s", ERR_PACKED_GENO_TYPE);
-		}
-	} else {
-		packed_geno_VxS_missing(p, geno_ncol, geno_nrow, bit_shift);
-	}
-	geno_index ++;
-	return R_NilValue;
-}
-
-/// store dosage subset in a 2-bit packed matrix (sample by variant)
-COREARRAY_DLL_EXPORT SEXP FC_SetPackedGenoSubsetSxV(SEXP geno_out,
-	SEXP block_i, SEXP block_size, SEXP geno_sub)
-{
-	const int i_col = (Rf_asInteger(block_i) - 1) * Rf_asInteger(block_size);
-	const size_t nrow = INTEGER(GET_DIM(geno_out))[0];
-	Rbyte *p = RAW(geno_out) + nrow*i_col;
-	const Rbyte *s = RAW(geno_sub);
-	const size_t n = Rf_xlength(geno_sub);
-	memcpy(p, s, n);
-	return R_NilValue;
-}
-
-/// store dosage subset in a 2-bit packed matrix (variant by sample)
-COREARRAY_DLL_EXPORT SEXP FC_SetPackedGenoSubsetVxS(SEXP geno_out,
-	SEXP block_i, SEXP block_size, SEXP geno_sub)
-{
-	const int *d1 = INTEGER(GET_DIM(geno_out));
-	const int *d2 = INTEGER(GET_DIM(geno_sub));
-	const size_t nr1 = d1[0], nc1 = d1[1];
-	const size_t nr2 = d2[0], nc2 = d2[1];
-	if (nc1 != nc2)
-		Rf_error("Internal error in FC_SetPackedGenoSubsetVxS: # of columns.");
-	const int i_row = (Rf_asInteger(block_i)-1) * Rf_asInteger(block_size) / 4;
-	Rbyte *p = RAW(geno_out) + i_row;
-	Rbyte *s = RAW(geno_sub);
-	for (size_t i=0; i < nc1; i++)
-	{
-		memcpy(p, s, nr2);
-		p += nr1; s += nr2;
-	}
-	return R_NilValue;
-}
-
-
-} // extern "C"
-
-
-// ======================================================================
 
 /// the 0-based index of the j-th smallest value, when the values are in
 ///     ascending order
@@ -1231,7 +926,7 @@ struct TIndexOrder
 /// pos1, idx1: GDS positions and their variant indices
 /// k1: the 0-based index of the j-th smallest value in pos1 (TIndexSorted or
 ///     TIndexOrder); the order of pos0 and pos1 is not checked in the loops
-/// node: GDS node for allele data
+/// node: the GDS file with the node 'allele' (the GDS node in R)
 /// need_i2: whether to return multiple matches for the same position
 /// Returns a list with i0, i1 and i2 integer vectors
 template<typename TIndex0, typename TIndex1> static SEXP find_match_index(
@@ -1294,7 +989,7 @@ template<typename TIndex0, typename TIndex1> static SEXP find_match_index(
 	// allele in the GDS file
 	vector<string> allele_vec;
 	vector<C_BOOL> allele_flag_vec;
-	PdGDSObj node_allele = GDS_R_SEXP2Obj(node, TRUE);
+	PdAbstractArray node_allele = GetFileInfo(node).GetObj("allele", TRUE);
 
 	// Second pass: fill output using sort-merge with ref & alt (if provided)
 	R_xlen_t i = 0, j = 0;
@@ -1410,16 +1105,13 @@ template<typename TIndex0, typename TIndex1> static SEXP find_match_index(
 }
 
 
-extern "C"
-{
-
 /// Many-to-many left join on integer position key, see find_match_index()
 /// ord0: sorted indices into pos0 (1-based, subset for this chromosome), or
 ///     NULL if all the query positions are in ascending order
 /// ord1: order indices for pos1 (1-based, from R's order()), or NULL if pos1
 ///     is in ascending order
 /// multi_pos: whether to return multiple matches for the same position
-COREARRAY_DLL_EXPORT SEXP SEQ_FindMatchIndex(SEXP pos0,
+COREARRAY_DLL_LOCAL SEXP SEQ_FindMatchIndex(SEXP pos0,
 	SEXP ref0, SEXP alt0, SEXP ord0, SEXP pos1, SEXP idx1, SEXP ord1,
 	SEXP node, SEXP multi_pos)
 {
@@ -1448,4 +1140,34 @@ COREARRAY_DLL_EXPORT SEXP SEQ_FindMatchIndex(SEXP pos0,
 	COREARRAY_CATCH
 }
 
-} // extern "C"
+
+
+// ======================================================================
+// the functions called from Python
+// ======================================================================
+
+PY_EXPORT1(FC_Missing_PerVariant)
+PY_EXPORT2(FC_Missing_PerSamp)
+PY_EXPORT3(FC_Missing_DS_PerSamp)
+PY_EXPORT2(FC_Missing_SampVariant)
+PY_EXPORT3(FC_Missing_DS_SampVariant)
+PY_EXPORT3(FC_AF_SetIndex)
+PY_EXPORT3(FC_AF_SetAllele)
+PY_EXPORT1(FC_AF_List)
+PY_EXPORT1(FC_AF_Ref)
+PY_EXPORT1(FC_AF_DS_Ref)
+PY_EXPORT1(FC_AF_Index)
+PY_EXPORT1(FC_AF_DS_Index)
+PY_EXPORT1(FC_AF_Allele)
+PY_EXPORT1(FC_AF_DS_Allele)
+PY_EXPORT1(FC_AC_Ref)
+PY_EXPORT1(FC_AC_DS_Ref)
+PY_EXPORT1(FC_AC_Index)
+PY_EXPORT1(FC_AC_DS_Index)
+PY_EXPORT1(FC_AC_Allele)
+PY_EXPORT1(FC_AC_DS_Allele)
+PY_EXPORT1(FC_AlleleCount)
+PY_EXPORT4(FC_AF_AC_MISS_Init)
+PY_EXPORT1(FC_AF_AC_MISS_Geno)
+PY_EXPORT1(FC_AF_AC_MISS_DS)
+PY_EXPORT9(SEQ_FindMatchIndex)

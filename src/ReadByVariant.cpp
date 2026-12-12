@@ -1111,9 +1111,10 @@ inline static SEXP copy_array(const SEXP &x)
 
 
 /// Apply functions over margins on a working space
-///   var_name: a str, or a list of str (then a dict is passed to FUN)
+///   var_name: a str, or a list of str (then a dict is passed to FUN, or a
+///       list if 'aslist' is True)
 ///   FUN: FUN([index,] x, ...), the index starts from 0
-///   param: a dict of 'useraw' (None for auto), 'progress' and 'copy'
+///   param: a dict of 'useraw' (None for auto), 'progress', 'copy' and 'aslist'
 ///   rho: a tuple of the additional arguments passed to FUN, or None
 COREARRAY_DLL_LOCAL SEXP SEQ_Apply_Variant(SEXP gdsfile, SEXP var_name,
 	SEXP FUN, SEXP as_is, SEXP var_index, SEXP param, SEXP rho)
@@ -1128,6 +1129,10 @@ COREARRAY_DLL_LOCAL SEXP SEQ_Apply_Variant(SEXP gdsfile, SEXP var_name,
 	// the buffer of a variable is reused for each variant; a copy is passed
 	// to FUN, unless copy=False when FUN does not keep the reference
 	const bool copy_flag = (Rf_asLogical(RGetListElement(param, "copy")) != FALSE);
+
+	// multiple variables: a list is passed to FUN instead of a dict, used by
+	// the internal functions, e.g., FC_AF_Index()
+	const bool list_flag = (Rf_asLogical(RGetListElement(param, "aslist")) == TRUE);
 
 	if (!PyCallable_Check(FUN.get()))
 		Rf_error("'fun' must be callable.");
@@ -1307,16 +1312,24 @@ COREARRAY_DLL_LOCAL SEXP SEQ_Apply_Variant(SEXP gdsfile, SEXP var_name,
 				NodeList[0]->ReadData(R_call_param);
 				if (copy_flag) R_call_param = copy_array(R_call_param);
 			} else {
-				R_call_param = SEXP::steal(PyDict_New());
+				if (list_flag)
+					R_call_param = NEW_LIST(num_var);
+				else
+					R_call_param = SEXP::steal(PyDict_New());
 				CVarApply **p = &NodeList[0];
 				for (int i=0; i < num_var; i++, p++)
 				{
 					SEXP tmp = (*p)->NeedRData(nProtected);
 					(*p)->ReadData(tmp);
 					if (copy_flag) tmp = copy_array(tmp);
-					if (PyDict_SetItemString(R_call_param.get(),
-							var_list[i].c_str(), tmp.get()) < 0)
-						throw ErrPython();
+					if (list_flag)
+					{
+						SET_ELEMENT(R_call_param, i, tmp);
+					} else {
+						if (PyDict_SetItemString(R_call_param.get(),
+								var_list[i].c_str(), tmp.get()) < 0)
+							throw ErrPython();
+					}
 				}
 			}
 			PyTuple_SET_ITEM(R_fcall.get(), i_x, R_call_param.release());
