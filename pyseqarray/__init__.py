@@ -3,7 +3,7 @@
 A SeqArray file is a CoreArray Genomic Data Structure (GDS) file storing the
 genotypes and annotations of sequencing variants; the same files are used by
 the R/Bioconductor package SeqArray, and the C++ sources of this package are
-ported from SeqArray. A file is opened as a `SeqArrayFile`, which is a
+ported from SeqArray. A file is opened as a `SeqVarGDSFile`, which is a
 `pycorearray.gdsfile` with a filter of the selected samples and variants: the
 data of the selected samples and variants are returned by `get_data()`,
 `apply()`, `block_apply()` and the functions of allele frequencies and missing
@@ -53,7 +53,7 @@ import pyseqarray.ccall as cc
 ## export version number
 __version__ = '0.2.0.dev0'
 
-__all__ = ['SeqArrayFile', 'SeqUnitList', 'VarData', 'SeqFilter', 'open',
+__all__ = ['SeqVarGDSFile', 'SeqUnitList', 'VarData', 'SeqFilter', 'open',
 	'example_path', 'system']
 
 
@@ -171,7 +171,7 @@ def open(filename, readonly=True, allow_dup=False):
 
 	Returns
 	-------
-	SeqArrayFile
+	SeqVarGDSFile
 
 	Examples
 	--------
@@ -186,7 +186,7 @@ def open(filename, readonly=True, allow_dup=False):
 	...     f.get_data('sample.id')[:3]
 	array(['HG00096', 'HG00097', 'HG00099'], dtype=object)
 	"""
-	f = SeqArrayFile()
+	f = SeqVarGDSFile()
 	f.open(filename, readonly, allow_dup)
 	return f
 
@@ -348,7 +348,7 @@ def _select_cond(v, maf, mac, missing_rate):
 def _parallel_worker(filename, sample_bits, variant_bits, split, index, ncpu,
 		selection_flag, fun, args):
 	# run in a child process: open the file, set the filter and call fun
-	f = SeqArrayFile()
+	f = SeqVarGDSFile()
 	f.open(filename, True, True)
 	try:
 		if sample_bits is not None:
@@ -369,10 +369,10 @@ def _parallel_worker(filename, sample_bits, variant_bits, split, index, ncpu,
 		f.close()
 
 
-# ----  the functions running in a process, see SeqArrayFile.parallel()  ----
+# ----  the functions running in a process, see SeqVarGDSFile.parallel()  ----
 
 def _fc_missing(f, per_variant):
-	# missing rates, see SeqArrayFile.missing_rate()
+	# missing rates, see SeqVarGDSFile.missing_rate()
 	gv = f._has_geno()
 	nm = 'genotype' if gv else f._has_dosage()
 	num = f._seldim()[1]
@@ -399,7 +399,7 @@ def _fc_missing(f, per_variant):
 
 def _fc_af_ac(f, selflag, freq, ref, minor):
 	# allele frequencies (freq=True) or allele counts, see
-	#   SeqArrayFile.allele_freq() and SeqArrayFile.allele_count()
+	#   SeqVarGDSFile.allele_freq() and SeqVarGDSFile.allele_count()
 	gv = f._has_geno()
 	nm = 'genotype' if gv else f._has_dosage()
 	ploidy = f._ploidy()
@@ -448,7 +448,7 @@ def _fc_af_ac(f, selflag, freq, ref, minor):
 
 def _fc_af_ac_miss(f, minor, alt):
 	# allele frequency, allele count and missing rate, see
-	#   SeqArrayFile.af_ac_missing()
+	#   SeqVarGDSFile.af_ac_missing()
 	gv = f._has_geno()
 	nm = 'genotype' if gv else f._has_dosage()
 	m3 = np.zeros((f._seldim()[2], 3))
@@ -504,7 +504,7 @@ class SeqUnitList:
 	index : list of array_like
 		the indices of variants in the file for each unit, starting from 0; a
 		negative index is ignored, e.g., -1 in the indices returned by
-		`SeqArrayFile.set_filter_pos(ret_idx=True)` for no match
+		`SeqVarGDSFile.set_filter_pos(ret_idx=True)` for no match
 	desp : dict or pandas.DataFrame
 		the columns describing the units, each column has the length of
 		`index`; if None, a column 'id' of 0, 1, 2, ... is used
@@ -519,9 +519,9 @@ class SeqUnitList:
 
 	See Also
 	--------
-	SeqArrayFile.unit_sliding_windows : create units via sliding windows
-	SeqArrayFile.unit_filter_cond : filter the variants in the units
-	SeqArrayFile.unit_apply : apply a function to each unit
+	SeqVarGDSFile.unit_sliding_windows : create units via sliding windows
+	SeqVarGDSFile.unit_filter_cond : filter the variants in the units
+	SeqVarGDSFile.unit_apply : apply a function to each unit
 
 	Examples
 	--------
@@ -705,7 +705,7 @@ def _unit_block(f, index, param, fun, args, progress=None):
 	return rv
 
 
-# the state of a child process for SeqArrayFile.unit_apply()
+# the state of a child process for SeqVarGDSFile.unit_apply()
 _unit_state = None
 
 def _unit_init(*state):
@@ -719,7 +719,7 @@ def _unit_worker(index):
 	filename, sample_bits, param, pkl = st['init']
 	if st['file'] is None:
 		st['fun'] = pickle.loads(pkl)
-		f = SeqArrayFile()
+		f = SeqVarGDSFile()
 		f.open(filename, True, True)
 		st['file'] = f
 		if sample_bits is not None:
@@ -733,7 +733,7 @@ def _unit_worker(index):
 
 # ===========================================================================
 
-class SeqArrayFile(pycorearray.gdsfile):
+class SeqVarGDSFile(pycorearray.gdsfile):
 	"""
 	Class for SeqArray GDS files, see `pyseqarray.open()`
 	"""
@@ -776,7 +776,7 @@ class SeqArrayFile(pycorearray.gdsfile):
 
 		Examples
 		--------
-		>>> f = ps.SeqArrayFile()
+		>>> f = ps.SeqVarGDSFile()
 		>>> f.open(ps.example_path('1KG_phase1_release_v3_chr22.gds'))
 		>>> f.close()
 		"""
@@ -1656,7 +1656,7 @@ class SeqArrayFile(pycorearray.gdsfile):
 		----------
 		fun : callable
 			`fun(f, *args)`, or `fun(f, selflag, *args)` if `selection_flag`
-			is True; f is the SeqArrayFile object opened in the process.
+			is True; f is the SeqVarGDSFile object opened in the process.
 			`fun`, `args` and the returned value should be picklable, e.g.,
 			`fun` is defined at the top level of a module
 		*args
@@ -1692,7 +1692,7 @@ class SeqArrayFile(pycorearray.gdsfile):
 		Examples
 		--------
 		>>> f = ps.open(ps.example_path('1KG_phase1_release_v3_chr22.gds'))
-		>>> v = f.parallel(ps.SeqArrayFile.num_allele, ncpu=2,
+		>>> v = f.parallel(ps.SeqVarGDSFile.num_allele, ncpu=2,
 		...     combine='concat')
 		>>> len(v)
 		19773

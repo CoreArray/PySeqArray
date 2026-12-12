@@ -141,7 +141,7 @@ v = f.block_apply('$dosage', lambda x: np.mean(x, axis=1) / 2, as_is='concat')
 
 # with 4 processes; the function should be defined in a module
 v = f.allele_freq(parallel=4)
-v = f.parallel(ps.SeqArrayFile.num_allele, ncpu=4, combine='concat')
+v = f.parallel(ps.SeqVarGDSFile.num_allele, ncpu=4, combine='concat')
 ```
 
 ### Variant units

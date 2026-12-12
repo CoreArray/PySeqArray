@@ -24,7 +24,7 @@ def test_example_path():
 def test_open_close():
 	fn = FILES['small']
 	f = ps.open(fn)
-	assert isinstance(f, ps.SeqArrayFile)
+	assert isinstance(f, ps.SeqVarGDSFile)
 	assert isinstance(f, pycorearray.gdsfile)
 	assert f.summary()['num_variant'] == 147
 	f.close()
@@ -39,7 +39,7 @@ def test_open_close():
 		assert len(f.get_data('sample.id')) == 24
 	assert f.fileid < 0
 	with pytest.raises(NotImplementedError):
-		ps.SeqArrayFile().create('test.gds')
+		ps.SeqVarGDSFile().create('test.gds')
 
 
 def test_open_twice():
