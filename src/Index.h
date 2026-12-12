@@ -2,51 +2,42 @@
 //
 // Index.h: Indexing Objects
 //
-// Copyright (C) 2017    Xiuwen Zheng
+// Copyright (C) 2016-2025    Xiuwen Zheng
 //
-// This file is part of PySeqArray.
+// This file is part of SeqArray.
 //
-// PySeqArray is free software: you can redistribute it and/or modify it
+// SeqArray is free software: you can redistribute it and/or modify it
 // under the terms of the GNU General Public License Version 3 as
 // published by the Free Software Foundation.
 //
-// PySeqArray is distributed in the hope that it will be useful, but
+// SeqArray is distributed in the hope that it will be useful, but
 // WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with PySeqArray.
+// along with SeqArray.
 // If not, see <http://www.gnu.org/licenses/>.
 
 
 #ifndef _HEADER_SEQ_INDEX_
 #define _HEADER_SEQ_INDEX_
 
-#include <PyGDS_CPP.h>
-#include <dTrait.h>
-
+#include "PySeqArray.h"
 #include <string>
 #include <vector>
 #include <list>
 #include <map>
 #include <set>
 #include <ctime>
-
 #include <cctype>
 #include <cstring>
+#include <dTrait.h>
 #include "vectorization.h"
 
 
-#ifndef TRUE
-#   define TRUE     1
-#endif
-#ifndef FALSE
-#   define FALSE    0
-#endif
 
-
-namespace PySeqArray
+namespace SeqArray
 {
 
 using namespace std;
@@ -64,6 +55,8 @@ class ErrSeqArray;
 template<typename TYPE> class COREARRAY_DLL_LOCAL C_RLE
 {
 public:
+	friend class CChromIndex;
+
 	/// constructor
 	C_RLE()
 	{
@@ -149,18 +142,24 @@ public:
 	CIndex();
 
 	/// load data and represent as run-length encoding
-	void Init(PdContainer Obj);
+	void Init(PdContainer Obj, const char *varname);
 	/// load data and represent as run-length encoding
 	void InitOne(int num);
 	/// return the accumulated sum of values and current value in Lengths and Values given by a position
 	void GetInfo(size_t pos, C_Int64 &Sum, int &Value);
 	/// get lengths with selection
-	PyObject* GetLen_Sel(const C_BOOL sel[]);
+	SEXP GetLen_Sel(const C_BOOL sel[]);
 	/// get lengths and bool selection from a set of selected variants
-	PyObject* GetLen_Sel(const C_BOOL sel[], int &out_var_start, int &out_var_count,
+	SEXP GetLen_Sel(const C_BOOL sel[], int &out_var_start, int &out_var_count,
 		vector<C_BOOL> &out_var_sel);
 	/// return true if empty
 	inline bool Empty() const { return (TotalLength <= 0); }
+	/// return true if there is an index stored in GDS
+	inline bool HasIndex() const { return has_index; }
+	/// return true if fixed length is one
+	inline bool IsFixedOne() const { return Values.size()==1 && Values[0]==1; }
+	/// the maximum value in Values
+	inline int ValLenMax() const { return val_max; }
 
 protected:
 	/// total number, = sum(Lengths)
@@ -173,6 +172,10 @@ protected:
 	size_t AccIndex;
 	/// the offset according the value of Lengths[AccIndex]
 	size_t AccOffset;
+	/// true if there is an index stored in GDS
+	bool has_index;
+	/// the maximum value in Values
+	int val_max;
 };
 
 
@@ -189,7 +192,7 @@ public:
 	CGenoIndex();
 
 	/// load data and represent as run-length encoding
-	void Init(PdContainer Obj);
+	void Init(PdContainer Obj, const char *varname);
 	/// return the accumulated sum of values and current value in Lengths and Values given by a position
 	void GetInfo(size_t pos, C_Int64 &Sum, C_UInt8 &Value);
 	/// return true if empty
@@ -227,29 +230,30 @@ public:
 
 	typedef vector<TRange> TRangeList;
 
+	/// map to TRangeList from chromosome coding
+	map<string, TRangeList> Map;
+
 	/// constructor
 	CChromIndex();
-
 	/// clear
 	void Clear();
-
 	/// represent chromosome codes as a RLE object in Map
 	void AddChrom(PdGDSFolder Root);
-
 	/// the total length of a TRangeList object
 	size_t RangeTotalLength(const TRangeList &RngList);
 
 	/// whether it is empty
 	inline bool Empty() const { return Map.empty(); }
-
-	inline const string &operator [](size_t pos) { return PosToChr[pos]; }
-
-	/// map to TRangeList from chromosome coding
-	map<string, TRangeList> Map;
+	/// return chromosome coding with the index 
+	inline const string &operator [](size_t idx) { return RleChr[idx]; }
+	/// return the RLE representation of chromosome: value
+	inline vector<string> &RLE_Values() { return RleChr.Values; }
+	/// return the RLE representation of chromosome: length
+	inline vector<C_UInt32> &RLE_Lengths() { return RleChr.Lengths; }
 
 protected:
-	/// position to chromosome
-	C_RLE<string> PosToChr;
+	/// indexing chromosome
+	C_RLE<string> RleChr;
 };
 
 
@@ -272,6 +276,8 @@ public:
 	void Clear();
 	void AddRange(int start, int end);
 	bool IsIncluded(int point);
+	void GetRanges(int Start[], int End[]);
+	inline size_t Size() const { return _RangeSet.size(); }
 
 protected:
 	/// strict weak ordering for non-overlapping, == when overlapping
@@ -287,21 +293,154 @@ protected:
 
 
 
-
 // ===========================================================
 // SeqArray GDS file information
 // ===========================================================
 
+class CFileInfo;
+
 /// selection object used in GDS file
 struct COREARRAY_DLL_LOCAL TSelection
 {
-	vector<C_BOOL> Sample;   ///< sample selection
-	vector<C_BOOL> Variant;  ///< variant selection
+	friend class CFileInfo;
 
-	inline C_BOOL *pSample()
-		{ return Sample.empty() ? NULL : &Sample[0]; }
-	inline C_BOOL *pVariant()
-		{ return Variant.empty() ? NULL : &Variant[0]; }
+	struct COREARRAY_DLL_LOCAL TSampStruct {
+		ssize_t length;
+		ssize_t offset;
+		C_BOOL *sel;
+	};
+
+	TSelection *Link;  ///< the pointer to the last one
+
+	ssize_t varTrueNum;  ///< the number of TRUEs in pVariant, -1 for requiring initialization
+	ssize_t varStart;    ///< the start position of the first TRUE in pVariant
+	ssize_t varEnd;      ///< the next position of the last TRUE in pVariant
+
+	/// constructor, all samples and variants are selected
+	TSelection(CFileInfo &File);
+	/// destructor
+	~TSelection();
+
+	/// return the sample selection, allocated with all TRUEs if it is NULL
+	C_BOOL *pSample();
+	/// return the variant selection, allocated with all TRUEs if it is NULL
+	C_BOOL *pVariant();
+	/// select all samples, and the sample selection is not allocated if NULL
+	void SelectAllSample();
+	/// select all variants, and the variant selection is not allocated if NULL
+	void SelectAllVariant();
+
+	/// get the pointer to the sample reading structure
+	TSampStruct *GetStructSample();
+	/// clear the structure of selected samples for resetting the sample filter
+	void ClearStructSample();
+
+	/// get the structure of selected variants
+	void GetStructVariant();
+	/// clear selected varaints
+	void ClearSelectVariant();
+	/// clear the structure of selected variants for resetting the variant filter
+	void ClearStructVariant();
+
+	/// pack pSample and pVariant into bit vectors to save memory when the
+	///     selection is pushed to the stack (pSample and pVariant are
+	///     (C_BOOL*)1 after packing unless NULL, and the selection should not
+	///     be used until unpacked)
+	void Pack();
+	/// unpack the bit vectors to pSample and pVariant, when the selection is
+	///     popped from the stack
+	void Unpack();
+	/// return the index of the first selected variant in [start, numVar) of
+	///     a packed selection, or numVar if there is no selected variant
+	size_t NextSelVariant(size_t start) const;
+
+private:
+	C_BOOL *_pSample;   ///< sample selection, NULL for all samples, (C_BOOL*)1 if packed in bitSample
+	C_BOOL *_pVariant;  ///< variant selection, NULL for all variants, (C_BOOL*)1 if packed in bitVariant
+	size_t numSamp;    ///< the total number of samples
+	size_t numVar;     ///< the total number of variants
+	size_t numPloidy;  ///< the ploidy
+	C_BOOL *pFlagGenoSel;  ///< the pointer to the genotype selection according to the selected samples
+	vector<TSampStruct> pSampList;
+	vector<C_UInt8> bitSample;   ///< packed sample selection, (numSamp+7)/8 bytes
+	vector<C_UInt8> bitVariant;  ///< packed variant selection, (numVar+7)/8 bytes
+};
+
+
+/// GDS variable structure used in SeqArray::seqGetData()
+struct COREARRAY_DLL_LOCAL TVarMap
+{
+public:
+	/// function call according to a GDS node
+	typedef SEXP (*TFunction)(CFileInfo &File, TVarMap &Var, void *param);
+
+	string Name;     ///< the variable name
+	PdGDSObj Obj;    ///< GDS node
+	int ObjID;       ///< GDS node ID stored in gdsfmt
+	int NDim;        ///< the number of dimensions
+	C_Int32 Dim[4];  ///< the size of each dimension
+	TFunction Func;  ///< function pointer to get an R object
+	bool IsBit1;     ///< ture if it is dBit1
+	CIndex Index;    ///< indexing
+
+	TVarMap();       ///< constructor
+	/// initialize assuming no indexing
+	void Init(CFileInfo &file, const string &varnm, TFunction fc);
+	/// initialize with possible indexing
+	void InitWtIndex(CFileInfo &file, const string &varnm, TFunction fc);
+
+private:
+	void get_obj(CFileInfo &file, const string &varnm);
+};
+
+
+/// The positions of consecutive variants cached in a sliding window, instead
+///     of loading the positions of all variants into memory; it is efficient
+///     when the variant index increases, since the GDS node is read forward
+class COREARRAY_DLL_LOCAL CPositionCache
+{
+public:
+	/// constructor
+	CPositionCache();
+	/// reset with the GDS node 'position', and clear the cached positions
+	void Reset(PdAbstractArray node, C_Int32 num_variant);
+	/// the GDS node 'position'
+	inline PdAbstractArray Node() const { return _Node; }
+	/// return the position of the variant with index 'idx' (starting from 0)
+	inline C_Int32 operator[](C_Int32 idx)
+	{
+		if ((idx < _Start) || (idx >= _End)) Load(idx, idx+1);
+		return _Buffer[idx - _Start];
+	}
+	/// read the positions of selected variants in [start, start+len) to 'out'
+	void Read(C_Int32 start, C_Int32 len, const C_BOOL *sel, C_Int32 *out);
+	/// set flag[i]=TRUE for the variants in [start, end) (e.g., a run of the
+	///     same chromosome) with positions in 'rng', only if sel[i]=TRUE when
+	///     'sel' is not NULL; the minimum and maximum positions of each piece
+	///     of [start, end) in a chunk of variants are kept, so a piece is
+	///     skipped without reading if no position in it can be in 'rng';
+	///     in a piece with positions in ascending order, the variants in
+	///     each range are found by binary search
+	void FindInRange(C_Int32 start, C_Int32 end, CRangeSet &rng,
+		const C_BOOL *sel, C_BOOL *flag);
+
+private:
+	/// the minimum and maximum positions of variants in [start, End), and
+	///     whether the positions are in ascending order
+	struct TMinMax { C_Int32 End, Min, Max; bool Sorted; };
+
+	PdAbstractArray _Node;    ///< the GDS node 'position'
+	C_Int32 _NumVariant;      ///< the total number of variants
+	C_Int32 _Start;           ///< the variant index of _Buffer[0]
+	C_Int32 _End;             ///< the cached variants are in [_Start, _End)
+	vector<C_Int32> _Buffer;  ///< the cached positions
+	map<C_Int32, TMinMax> _MinMax;  ///< start ==> minimum and maximum positions
+	/// cache the positions of variants in [st, ed)
+	void Load(C_Int32 st, C_Int32 ed);
+	/// return the positions of variants in [st, ed), valid until next loading
+	const C_Int32 *Positions(C_Int32 st, C_Int32 ed);
+	/// return the minimum and maximum positions of variants in [st, ed)
+	const TMinMax &MinMax(C_Int32 st, C_Int32 ed);
 };
 
 
@@ -309,7 +448,7 @@ struct COREARRAY_DLL_LOCAL TSelection
 class COREARRAY_DLL_LOCAL CFileInfo
 {
 public:
-	list<TSelection> SelList;  ///< a list of sample and variant selections
+	friend struct TVarMap;
 
 	/// constructor
 	CFileInfo(PdGDSFolder root=NULL);
@@ -318,23 +457,36 @@ public:
 
 	/// reset the root of GDS file
 	void ResetRoot(PdGDSFolder root);
-	/// get selection
+
+	/// get the current selection
 	TSelection &Selection();
+	/// push a new selection to the list of selection
+	TSelection &Push_Selection(bool init_samp, bool init_var);
+	/// pop back a selection
+	void Pop_Selection();
 
 	/// return _Chrom which has been initialized
 	CChromIndex &Chromosome();
-	/// return _Position which has been initialized
-	vector<C_Int32> &Position();
+	/// reload chromosome coding when it is changed
+	void ResetChromosome();
+	/// return the GDS node 'position' after checking its dimension
+	PdAbstractArray PositionObj();
+	/// return the positions cached in a sliding window
+	CPositionCache &PositionCache();
+	/// clear the cached positions when 'position' is changed
+	void ResetPosition();
 
 	/// return _GenoIndex which has been initialized
 	CGenoIndex &GenoIndex();
 
-	/// return the indexing object according to variable name
-	CIndex &VarIndex(const string &varname);
+	/// return variable structure with possible indexing
+	map<string, TVarMap> &VarMap() { return _VarMap; }
 
 	/// get gds object
 	PdAbstractArray GetObj(const char *name, C_BOOL MustExist);
 
+	/// the gds file
+	inline PdGDSFile File() { return _File; }
 	/// the root of gds file
 	inline PdGDSFolder Root() { return _Root; }
 	/// the total number of samples
@@ -344,27 +496,70 @@ public:
 	/// ploidy
 	inline int Ploidy() const { return _Ploidy; }
 
+	/// get the number of selected samples
 	int SampleSelNum();
+	/// get the number of selected variants
 	int VariantSelNum();
 
 protected:
-	PdGDSFolder _Root;  ///< the root of GDS file
-	int _SampleNum;     ///< the total number of samples
-	int _VariantNum;    ///< the total number of variants
-	int _Ploidy;        ///< ploidy
+	PdGDSFile _File;       ///< the GDS file
+	PdGDSFolder _Root;     ///< the root of GDS file
+	TSelection *_SelList;  ///< the pointer to the sample and variant selections
+	int _SampleNum;   ///< the total number of samples
+	int _VariantNum;  ///< the total number of variants
+	int _Ploidy;      ///< ploidy
 
 	CChromIndex _Chrom;  ///< chromosome indexing
-	vector<C_Int32> _Position;  ///< position
+	CPositionCache _PosCache;   ///< positions cached in a sliding window
 	CGenoIndex _GenoIndex;  ///< the indexing object for genotypes
-	map<string, CIndex> _VarIndex;  ///< the indexing objects for INFO/FORMAT variables
+	map<string, TVarMap> _VarMap;  ///< the indexing objects for seqGetData()
+
+private:
+	inline void clear_selection();
 };
 
-
+/// GDS files with specified IDs
 extern std::map<int, CFileInfo> COREARRAY_DLL_LOCAL GDSFile_ID_Info;
 
 /// get the associated CFileInfo
-COREARRAY_DLL_LOCAL CFileInfo &GetFileInfo(int file_id);
+COREARRAY_DLL_LOCAL CFileInfo &GetFileInfo(SEXP gdsfile);
 
+/// get TVarMap from a variable name
+COREARRAY_DLL_LOCAL TVarMap &VarGetStruct(CFileInfo &File, const string &name);
+
+
+/// Vector read from a GDS node
+template<typename TYPE> class COREARRAY_DLL_LOCAL CVectorRead
+{
+public:
+	/// constructor
+	CVectorRead(PdContainer obj, C_BOOL *selbase, C_Int32 st, C_Int32 nTRUE)
+	{
+		Obj = obj; SelBase = selbase;
+		Start = st; NumTRUE = nTRUE;
+	}
+	/// read
+	template<typename OUTTYPE> int Read(OUTTYPE out[], int nmax)
+	{
+		if (nmax > NumTRUE) nmax = NumTRUE;
+		if (nmax > 0)
+		{
+			C_BOOL *ss = SelBase + Start, *p = ss;
+			for (int m=nmax; m > 0;) if (*p++) m--;
+			C_Int32 Len = p - ss;
+			GDS_Array_ReadDataEx(Obj, &Start, &Len, &ss, out, TdTraits<OUTTYPE>::SVType);
+			Start += Len;
+			NumTRUE -= nmax;
+		}
+		return nmax;
+	}
+
+private:
+	PdContainer Obj;    ///< a GDS node
+	C_BOOL *SelBase;    ///< the pointer to the start of selection
+	C_Int32 Start;      ///< the start position of selection
+	C_Int32 NumTRUE;    ///< the total number of selected variants after Start
+};
 
 
 
@@ -394,7 +589,8 @@ class COREARRAY_DLL_LOCAL CVarApply: public CVariable
 {
 protected:
 	TVarType fVarType;       ///< VCF data type
-	ssize_t MarginalSize;    ///< the size in MarginalSelect
+	ssize_t MarginalStart;   ///< the start position in MarginalSelect
+	ssize_t MarginalEnd;     ///< the ending position in MarginalSelect
 	C_BOOL *MarginalSelect;  ///< pointer to variant selection
 
 public:
@@ -411,10 +607,10 @@ public:
 	/// move to the next element
 	virtual bool Next();
 
-	/// return a numpty array object for the next call 'ReadData()'
-	virtual PyObject* NeedArray() = 0;
+	/// return an R object for the next call 'ReadData()'
+	virtual SEXP NeedRData(int &nProtected) = 0;
 	/// read data to R object
-	virtual void ReadData(PyObject *val) = 0;
+	virtual void ReadData(SEXP val) = 0;
 
 	/// variable type
 	inline TVarType VarType() const { return fVarType; }
@@ -430,15 +626,14 @@ private:
 /// The abstract class for applying functions by variant
 class COREARRAY_DLL_LOCAL CApply_Variant: public CVarApply
 {
-protected:
-	PyObject *VarNode;  ///< Python object
 public:
 	/// constructor
 	CApply_Variant();
 	/// constructor with file information
 	CApply_Variant(CFileInfo &File);
-	/// destructor
-	~CApply_Variant();
+
+protected:
+	void InitMarginal(CFileInfo &File);
 };
 
 
@@ -460,34 +655,48 @@ public:
 class COREARRAY_DLL_LOCAL CProgress
 {
 public:
-	CProgress(C_Int64 start, C_Int64 count, FILE *conn, bool newline);
-	virtual ~CProgress();
+	/// Rconn (an R connection) is not used in Python
+	CProgress(C_Int64 count, SEXP Rconn, bool verbose);
+	~CProgress();
 
-	void Forward();
-	virtual void ShowProgress();
+	void Forward(C_Int64 Inc=1);
+	void ShowProgress();
+
+	inline C_Int64 Counter() const { return vCounter; }
+	inline C_Int64 TotalCount() const { return vTotalCount; }
 
 protected:
-	C_Int64 TotalCount;  ///< the total number
-	C_Int64 Counter;     ///< the current counter
-	FILE *File;          ///< file object
-	time_t _start_time;  ///< the starting time
-	bool NewLine;
+	C_Int64 vTotalCount;  ///< the total number
+	C_Int64 vCounter;     ///< the current counter
+	bool Verbose;         ///< whether display on sys.stdout
+	C_Int64 FwdCnt;       ///< the number of calling Forward()
+	time_t _start_time;   ///< the starting time
+	time_t _last_time;    ///< last saved time for calculating the interval
 	double _start, _step;
 	C_Int64 _hit;
 	vector< pair<double, time_t> > _timer;
 };
 
-class COREARRAY_DLL_LOCAL CProgressStdOut: public CProgress
-{
-public:
-	CProgressStdOut(C_Int64 count, bool verbose);
-	virtual void ShowProgress();
 
-protected:
-	time_t _last_time;
-	bool Verbose;
-};
 
+// ===========================================================
+// Pre-defined objects
+// ===========================================================
+
+// the index of child process
+extern int* R_Process_Index;
+// the number of child processes
+extern int* R_Process_Count;
+// the block index in the children process
+extern int* R_Process_Block_Index;
+// the total number of blocks in children processes
+extern int* R_Process_Block_Count;
+// list of file names for child processes
+extern vector<string> R_Process_StatusFName;
+// the index of block being used currently
+extern int R_Block_Index;
+// the number of blocks, 0 when it is not used
+extern int R_Block_Count;
 
 
 // ===========================================================
@@ -496,6 +705,17 @@ protected:
 
 /// Get the number of TRUEs
 #define GetNumOfTRUE(ptr, n)    vec_i8_cnt_nonzero((C_Int8*)(ptr), n)
+
+
+/// return the length in val, it is safe to call when val=R_NilValue
+COREARRAY_DLL_LOCAL size_t RLength(SEXP val);
+
+/// get the list element named str, or return R_NilValue
+COREARRAY_DLL_LOCAL SEXP RGetListElement(SEXP list, const char *name);
+
+/// allocate a NumPy array given by SVType
+COREARRAY_DLL_LOCAL SEXP RObject_GDS(PdAbstractArray Node, size_t n,
+	int &nProtected, bool bit1_is_logical);
 
 
 /// requires a vector of TRUEs
@@ -527,6 +747,10 @@ COREARRAY_DLL_LOCAL void GDS_VARIABLE_NAME_CHECK(const char *p);
 COREARRAY_DLL_LOCAL string GDS_PATH_PREFIX(const string &path, char prefix);
 
 
+/// time interval to string
+COREARRAY_DLL_LOCAL const char *time_str(double s);
+
+
 
 // ===========================================================
 // Define Exception
@@ -542,50 +766,6 @@ public:
 	ErrSeqArray(const std::string &msg): ErrCoreArray()
 		{ fMessage = msg; }
 };
-
-
-
-// ===========================================================
-// Import the NumPy Package
-// ===========================================================
-
-const C_Int32 NA_INTEGER = 0x80000000;
-const C_UInt8 NA_UINT8   = 0xFF;
-
-
-COREARRAY_DLL_LOCAL bool numpy_init();
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_bool(size_t n);
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_uint8(size_t n);
-COREARRAY_DLL_LOCAL PyObject* numpy_new_uint8_mat(size_t n1, size_t n2);
-COREARRAY_DLL_LOCAL PyObject* numpy_new_uint8_dim3(size_t n1, size_t n2, size_t n3);
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_int32(size_t n);
-COREARRAY_DLL_LOCAL PyObject* numpy_new_int32_mat(size_t n1, size_t n2);
-COREARRAY_DLL_LOCAL PyObject* numpy_new_int32_dim3(size_t n1, size_t n2, size_t n3);
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_string(size_t n);
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_list(size_t n);
-
-COREARRAY_DLL_LOCAL bool numpy_is_array(PyObject *obj);
-COREARRAY_DLL_LOCAL bool numpy_is_array_or_list(PyObject *obj);
-COREARRAY_DLL_LOCAL bool numpy_is_array_int(PyObject *obj);
-
-COREARRAY_DLL_LOCAL bool numpy_is_bool(PyObject *obj);
-COREARRAY_DLL_LOCAL bool numpy_is_uint8(PyObject *obj);
-COREARRAY_DLL_LOCAL bool numpy_is_int(PyObject *obj);
-COREARRAY_DLL_LOCAL bool numpy_is_string(PyObject *obj);
-
-
-COREARRAY_DLL_LOCAL size_t numpy_size(PyObject *obj);  // assuming obj is PyArray
-
-COREARRAY_DLL_LOCAL void* numpy_getptr(PyObject *obj);  // assuming obj is PyArray
-COREARRAY_DLL_LOCAL void numpy_setval(PyObject *obj, void *ptr, PyObject *val);  // assuming obj is PyArray
-
-COREARRAY_DLL_LOCAL void numpy_to_int32(PyObject *obj, vector<int> &out);
-COREARRAY_DLL_LOCAL void numpy_to_string(PyObject *obj, vector<string> &out);
 
 }
 

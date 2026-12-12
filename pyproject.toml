@@ -1,0 +1,49 @@
+[build-system]
+# building against NumPy 2.x headers gives a binary that also runs on NumPy 1.x;
+# pycorearray provides the C headers of the GDS interface (PyGDS.h)
+requires = ["setuptools>=77", "numpy>=2.0", "pycorearray>=0.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyseqarray"
+version = "0.2.0.dev0"
+description = "Python Interface to SeqArray GDS Files for Data Management of Whole-Genome Sequence Variant Calls"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Xiuwen Zheng", email = "zhengxwen@gmail.com" },
+]
+keywords = ["GDS", "SeqArray", "CoreArray", "genomics", "genetics", "bioinformatics",
+    "WGS", "WES", "VCF"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+# numpy: must match NPY_TARGET_VERSION in setup.py
+dependencies = ["numpy>=1.25", "pycorearray>=0.2.1"]
+
+[project.optional-dependencies]
+# scipy: sparse matrices of f.get_data('$dosage_sp')
+sparse = ["scipy"]
+test = ["pytest", "scipy"]
+
+[project.urls]
+Homepage = "https://github.com/CoreArray/PySeqArray"
+Issues = "https://github.com/CoreArray/PySeqArray/issues"
+
+[tool.setuptools]
+packages = ["pyseqarray", "pyseqarray.data"]
+
+[tool.setuptools.package-data]
+"pyseqarray.data" = ["*.gds"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

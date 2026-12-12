@@ -2,54 +2,86 @@
 //
 // ReadByVariant.cpp: Read data variant by variant
 //
-// Copyright (C) 2017    Xiuwen Zheng
+// Copyright (C) 2013-2024    Xiuwen Zheng
 //
-// This file is part of PySeqArray.
+// This file is part of SeqArray.
 //
-// PySeqArray is free software: you can redistribute it and/or modify it
+// SeqArray is free software: you can redistribute it and/or modify it
 // under the terms of the GNU General Public License Version 3 as
 // published by the Free Software Foundation.
 //
-// PySeqArray is distributed in the hope that it will be useful, but
+// SeqArray is distributed in the hope that it will be useful, but
 // WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with PySeqArray.
+// along with SeqArray.
 // If not, see <http://www.gnu.org/licenses/>.
 
 #include "ReadByVariant.h"
 
 
-namespace PySeqArray
+namespace SeqArray
 {
 
 using namespace Vectorization;
 
 static const char *ERR_DIM = "Invalid dimension of '%s'.";
-// static const char *ERR_DIM_EX = "Invalid dimension of '%s': %s.";
+
+// variable list
+static const string VAR_POSITION("position");
+static const string VAR_CHROM("chromosome");
+static const string VAR_ID("variant.id");
+static const string VAR_ALLELE("allele");
+static const string VAR_ANNOT_ID("annotation/id");
+static const string VAR_ANNOT_QUAL("annotation/qual");
+static const string VAR_ANNOT_FILTER("annotation/filter");
+static const string VAR_GENOTYPE("genotype");
+static const string VAR_PHASE("phase");
+
+// variable list: internally generated
+static const string VAR_DOSAGE("$dosage");
+static const string VAR_DOSAGE_ALT("$dosage_alt");
+static const string VAR_DOSAGE_ALT2("$dosage_alt2");
+// static const string VAR_DOSAGE_SP("$dosage_sp");
+// static const string VAR_DOSAGE_SP2("$dosage_sp2");
+static const string VAR_NUM_ALLELE("$num_allele");
+static const string VAR_REF_ALLELE("$ref");
+static const string VAR_ALT_ALLELE("$alt");
+static const string VAR_CHROM_POS("$chrom_pos");
+static const string VAR_CHROM_POS_ALLELE("$chrom_pos_allele");
+static const string VAR_VARIANT_INDEX("$variant_index");
 
 
 // =====================================================================
 // Object for reading basic variables variant by variant
 
-/*
 CApply_Variant_Basic::CApply_Variant_Basic(CFileInfo &File,
 	const char *var_name): CApply_Variant(File)
 {
 	fVarType = ctBasic;
 	Node = File.GetObj(var_name, TRUE);
 	SVType = GDS_Array_GetSVType(Node);
+	IsFactor = COREARRAY_SV_INTEGER(SVType) && GDS_R_Is_Factor(Node);
+	VarNode = NULL;
 	Reset();
 }
 
-void CApply_Variant_Basic::ReadData(PyObject *val)
+void CApply_Variant_Basic::ReadData(SEXP val)
 {
 	C_Int32 st = Position, one = 1;
-	if (COREARRAY_SV_INTEGER(SVType))
+	if (IsFactor)
 	{
-		GDS_Array_ReadData(Node, &st, &one, INTEGER(val), svInt32);
+		// the level of a factor, e.g., annotation/filter
+		SEXP v = GDS_R_Array_Read(Node, &st, &one, NULL, 0);
+		SET_STRING_ELT(val, 0, STRING_ELT(v, 0));
+	} else if (COREARRAY_SV_INTEGER(SVType))
+	{
+		if (TYPEOF(val) == LGLSXP)  // one byte for each element in Python
+			GDS_Array_ReadData(Node, &st, &one, LOGICAL(val), svInt8);
+		else
+			GDS_Array_ReadData(Node, &st, &one, INTEGER(val), svInt32);
 	} else if (COREARRAY_SV_FLOAT(SVType))
 	{
 		GDS_Array_ReadData(Node, &st, &one, REAL(val), svFloat64);
@@ -57,19 +89,22 @@ void CApply_Variant_Basic::ReadData(PyObject *val)
 	{
 		string s;
 		GDS_Array_ReadData(Node, &st, &one, &s, svStrUTF8);
-		SET_STRING_ELT(val, 0, mkChar(s.c_str()));
+		SET_STRING_ELT(val, 0, Rf_mkChar(s.c_str()));
 	}
 }
 
-PyObject* CApply_Variant_Basic::NeedArray(int &nProtected)
+SEXP CApply_Variant_Basic::NeedRData(int &nProtected)
 {
 	if (VarNode == NULL)
-		VarNode = RObject_GDS(Node, 1, nProtected, false);
+	{
+		if (IsFactor)
+			VarNode = NEW_CHARACTER(1);
+		else
+			VarNode = RObject_GDS(Node, 1, nProtected, false);
+	}
 	return VarNode;
 }
-*/
 
-/*
 // ====
 
 CApply_Variant_Pos::CApply_Variant_Pos(CFileInfo &File):
@@ -77,17 +112,17 @@ CApply_Variant_Pos::CApply_Variant_Pos(CFileInfo &File):
 {
 	fVarType = ctBasic;
 	Node = File.GetObj("position", TRUE);
-	PtrPos = &File.Position()[0];
+	PosCache = &File.PositionCache();
 	VarNode = NULL;
 	Reset();
 }
 
-void CApply_Variant_Pos::ReadData(PyObject* val)
+void CApply_Variant_Pos::ReadData(SEXP val)
 {
-	INTEGER(val)[0] = PtrPos[Position];
+	INTEGER(val)[0] = (*PosCache)[Position];
 }
 
-PyObject* CApply_Variant_Pos::NeedArray(int &nProtected)
+SEXP CApply_Variant_Pos::NeedRData(int &nProtected)
 {
 	if (VarNode == NULL)
 	{
@@ -109,51 +144,73 @@ CApply_Variant_Chrom::CApply_Variant_Chrom(CFileInfo &File):
 	Reset();
 }
 
-void CApply_Variant_Chrom::ReadData(PyObject* val)
+void CApply_Variant_Chrom::ReadData(SEXP val)
 {
 	const string &s1 = (*ChromIndex)[Position];
 	const char *s2 = CHAR(STRING_ELT(val, 0));
 	if (s1 != s2)
-		SET_STRING_ELT(val, 0, mkChar(s1.c_str()));
+		SET_STRING_ELT(val, 0, Rf_mkChar(s1.c_str()));
 }
 
-PyObject* CApply_Variant_Chrom::NeedArray(int &nProtected)
+SEXP CApply_Variant_Chrom::NeedRData(int &nProtected)
 {
 	if (VarNode == NULL)
 	{
-		VarNode = PROTECT(mkString(""));
+		VarNode = PROTECT(Rf_mkString(""));
 		nProtected ++;
 	}
 	return VarNode;
 }
-*/
+
 
 
 // =====================================================================
 // Object for reading genotypes variant by variant
 
+static inline void read_geno(CdIterator &it, int *out, TSelection::TSampStruct *p)
+{
+	C_Int64 base = it.Ptr;
+	for (; p->length > 0; p++)
+	{
+		it.Ptr = base + p->offset;
+		if (!p->sel)
+			out = (int*)GDS_Iter_RData(&it, out, p->length, svInt32);
+		else
+			out = (int*)GDS_Iter_RDataEx(&it, out, p->length, svInt32, p->sel);
+	}
+}
+
+static inline void read_geno(CdIterator &it, C_UInt8 *out, TSelection::TSampStruct *p)
+{
+	C_Int64 base = it.Ptr;
+	for (; p->length > 0; p++)
+	{
+		it.Ptr = base + p->offset;
+		if (!p->sel)
+			out = (C_UInt8*)GDS_Iter_RData(&it, out, p->length, svUInt8);
+		else
+			out = (C_UInt8*)GDS_Iter_RDataEx(&it, out, p->length, svUInt8, p->sel);
+	}
+}
+
+
 CApply_Variant_Geno::CApply_Variant_Geno(): CApply_Variant()
 {
 	fVarType = ctGenotype;
-	SiteCount = CellCount = 0; SampNum = 0; Ploidy = 0;
-	VarIntGeno = VarNode = NULL;
+	SiteCount = CellCount = 0;
+	SampNum = 0; Ploidy = 0;
+	UseRaw = FALSE;
+	VarIntGeno = VarRawGeno = NULL;
 }
 
-CApply_Variant_Geno::CApply_Variant_Geno(CFileInfo &File):
+CApply_Variant_Geno::CApply_Variant_Geno(CFileInfo &File, int use_raw):
 	CApply_Variant()
 {
 	fVarType = ctGenotype;
-	SiteCount = CellCount = 0; SampNum = 0; Ploidy = 0;
-	VarIntGeno = VarNode = NULL;
-	Init(File);
+	Init(File, use_raw);
 }
 
-CApply_Variant_Geno::~CApply_Variant_Geno()
-{
-	if (VarIntGeno) Py_DECREF(VarIntGeno);
-}
-
-void CApply_Variant_Geno::Init(CFileInfo &File)
+void CApply_Variant_Geno::Init(CFileInfo &File, int use_raw)
 {
 	static const char *VAR_NAME = "genotype/data";
 
@@ -169,31 +226,19 @@ void CApply_Variant_Geno::Init(CFileInfo &File)
 		throw ErrSeqArray(ERR_DIM, VAR_NAME);
 
 	// initialize
-	MarginalSize = File.VariantNum();
-	MarginalSelect = File.Selection().pVariant();
+	InitMarginal(File);
 	GenoIndex = &File.GenoIndex();
 	SiteCount = ssize_t(DLen[1]) * DLen[2];
 	SampNum = File.SampleSelNum();
 	CellCount = SampNum * DLen[2];
 	Ploidy = File.Ploidy();
+	UseRaw = use_raw;
 
 	// initialize selection
-	Selection.resize(SiteCount);
-	C_BOOL *p = &Selection[0];
-	memset(p, TRUE, SiteCount);
-	C_BOOL *s = File.Selection().pSample();
-	for (int n=DLen[1]; n > 0; n--)
-	{
-		if (*s++ == FALSE)
-		{
-			for (int m=DLen[2]; m > 0; m--) *p ++ = FALSE;
-		} else {
-			p += DLen[2];
-		}
-	}
+	pSampSel = File.Selection().GetStructSample();
 
 	ExtPtr.reset(SiteCount);
-	VarIntGeno = VarNode = NULL;
+	VarIntGeno = VarRawGeno = NULL;
 	Reset();
 }
 
@@ -207,20 +252,16 @@ int CApply_Variant_Geno::_ReadGenoData(int *Base)
 	{
 		CdIterator it;
 		GDS_Iter_Position(Node, &it, Index*SiteCount);
-		GDS_Iter_RDataEx(&it, Base, SiteCount, svInt32, &Selection[0]);
+		read_geno(it, Base, pSampSel);
 
 		const int bit_mask = 0x03;
 		int missing = bit_mask;
 		for (C_UInt8 i=1; i < NumIndexRaw; i++)
 		{
-			GDS_Iter_RDataEx(&it, ExtPtr.get(), SiteCount, svUInt8, &Selection[0]);
-
-			C_UInt8 shift = i * 2;
-			C_UInt8 *s = (C_UInt8*)ExtPtr.get();
-			int *p = Base;
-			for (ssize_t n=CellCount; n > 0; n--)
-				*p++ |= int(*s++) << shift;
-
+			GDS_Iter_Position(Node, &it, (Index+i)*SiteCount);
+			C_UInt8 *buf = (C_UInt8*)ExtPtr.get();
+			read_geno(it, buf, pSampSel);
+			vec_i32_or_shl2(Base, CellCount, buf, i*2); // shift left = i*2
 			missing = (missing << 2) | bit_mask;
 		}
 
@@ -241,22 +282,22 @@ C_UInt8 CApply_Variant_Geno::_ReadGenoData(C_UInt8 *Base)
 	{
 		CdIterator it;
 		GDS_Iter_Position(Node, &it, Index*SiteCount);
-		GDS_Iter_RDataEx(&it, Base, SiteCount, svUInt8, &Selection[0]);
+		read_geno(it, Base, pSampSel);
 
 		const C_UInt8 bit_mask = 0x03;
 		C_UInt8 missing = bit_mask;
-		if (NumIndexRaw > 4) NumIndexRaw = 4;
+		if (NumIndexRaw > 4)
+		{
+			NumIndexRaw = 4;
+			Rf_warning("RAW type may not be sufficient to store genotypes.");
+		}
 
 		for (C_UInt8 i=1; i < NumIndexRaw; i++)
 		{
-			GDS_Iter_RDataEx(&it, ExtPtr.get(), SiteCount, svUInt8, &Selection[0]);
-
-			C_UInt8 shift = i * 2;
-			C_UInt8 *s = (C_UInt8*)ExtPtr.get();
-			C_UInt8 *p = Base;
-			for (ssize_t n=CellCount; n > 0; n--)
-				*p++ |= (*s++) << shift;
-
+			GDS_Iter_Position(Node, &it, (Index+i)*SiteCount);
+			C_UInt8 *buf = (C_UInt8*)ExtPtr.get();
+			read_geno(it, buf, pSampSel);
+			vec_u8_or_shl(Base, CellCount, buf, i*2); // shift left = i*2
 			missing = (missing << 2) | bit_mask;
 		}
 
@@ -265,6 +306,72 @@ C_UInt8 CApply_Variant_Geno::_ReadGenoData(C_UInt8 *Base)
 		memset(Base, 0, CellCount);
 		return 0;
 	}
+}
+
+void CApply_Variant_Geno::ReadData(SEXP val)
+{
+	switch (TYPEOF(val))
+	{
+		case INTSXP:
+			ReadGenoData(INTEGER(val)); break;
+		case RAWSXP:
+			ReadGenoData(RAW(val)); break;
+		default:
+			throw ErrSeqArray("Invalid type (%d) in CApply_Variant_Geno::ReadData()",
+				(int)TYPEOF(val));
+	}
+}
+
+bool CApply_Variant_Geno::IsIntType()
+{
+	if (UseRaw == NA_INTEGER)
+	{
+		// RAW is int8 in Python (0xFF, i.e., -1, is a missing value), which
+		// is not sufficient if more than 3 2-bit sub-entries are used (4 in R)
+		C_UInt8 NumIndexRaw;
+		C_Int64 Index;
+		GenoIndex->GetInfo(Position, Index, NumIndexRaw);
+		return (NumIndexRaw > 3);
+	} else
+		return (UseRaw == FALSE);
+}
+
+SEXP CApply_Variant_Geno::NeedRData(int &nProtected)
+{
+	if (IsIntType())
+	{
+		if (VarIntGeno == NULL)
+		{
+			VarIntGeno = PROTECT(Rf_allocMatrix(INTSXP, Ploidy, SampNum));
+			nProtected ++;
+			SET_DIMNAMES(VarIntGeno, R_Geno_Dim2_Name);
+		}
+		return VarIntGeno;
+	} else {
+		if (VarRawGeno == NULL)
+		{
+			VarRawGeno = PROTECT(Rf_allocMatrix(RAWSXP, Ploidy, SampNum));
+			nProtected ++;
+			SET_DIMNAMES(VarRawGeno, R_Geno_Dim2_Name);
+		}
+		return VarRawGeno;
+	}
+}
+
+bool CApply_Variant_Geno::NeedIntType()
+{
+	const C_BOOL *b = MarginalSelect;
+	C_Int32 P = Position;
+	while (P < MarginalEnd)
+	{
+		C_UInt8 NumIndexRaw;
+		C_Int64 Index;
+		GenoIndex->GetInfo(P, Index, NumIndexRaw);
+		if (NumIndexRaw > 3) return true;  // int8 in Python (4 in R)
+		// find next
+		P = VEC_BOOL_FIND_TRUE(b+P+1, b+MarginalEnd) - b;
+	}
+	return false;
 }
 
 void CApply_Variant_Geno::ReadGenoData(int *Base)
@@ -276,33 +383,7 @@ void CApply_Variant_Geno::ReadGenoData(int *Base)
 void CApply_Variant_Geno::ReadGenoData(C_UInt8 *Base)
 {
 	C_UInt8 missing = _ReadGenoData(Base);
-	vec_i8_replace((C_Int8*)Base, CellCount, missing, NA_UINT8);
-}
-
-PyObject* CApply_Variant_Geno::NeedArray()
-{
-	C_UInt8 NumIndexRaw;
-	C_Int64 Index;
-	GenoIndex->GetInfo(Position, Index, NumIndexRaw);
-	if (NumIndexRaw > 4)
-	{
-		if (!VarIntGeno)
-			VarIntGeno = numpy_new_uint8_mat(SampNum, Ploidy);
-		return VarIntGeno;
-	} else {
-		if (!VarNode)
-			VarNode = numpy_new_int32_mat(SampNum, Ploidy);
-		return VarNode;
-	}
-}
-
-void CApply_Variant_Geno::ReadData(PyObject *val)
-{
-	void *ptr = numpy_getptr(val);
-	if (numpy_is_uint8(val))
-		ReadGenoData((C_UInt8*)val);
-	else
-		ReadGenoData((int*)ptr);
+	vec_i8_replace((C_Int8*)Base, CellCount, missing, (C_Int8)NA_RAW);
 }
 
 
@@ -310,33 +391,67 @@ void CApply_Variant_Geno::ReadData(PyObject *val)
 // =====================================================================
 // Object for reading genotypes variant by variant
 
-CApply_Variant_Dosage::CApply_Variant_Dosage(CFileInfo &File):
-	CApply_Variant_Geno(File)
+CApply_Variant_Dosage::CApply_Variant_Dosage(CFileInfo &File, int use_raw,
+	bool alt, bool alt2): CApply_Variant_Geno(File, use_raw)
 {
 	fVarType = ctDosage;
+	IsAlt = alt; IsAlt2 = alt2;
 	ExtPtr2.reset(sizeof(int)*CellCount);
+	VarIntDosage = VarRawDosage = NULL;
 }
 
-PyObject* CApply_Variant_Dosage::NeedArray()
+void CApply_Variant_Dosage::ReadData(SEXP val)
 {
-	if (!VarNode) VarNode = numpy_new_uint8(SampNum);
-	return VarNode;
+	switch (TYPEOF(val))
+	{
+		case INTSXP:
+			{
+				int *p = INTEGER(val);
+				if (IsAlt)
+					if (IsAlt2) ReadDosageAlt_p(p); else ReadDosageAlt(p);
+				else
+					ReadDosage(p);
+				break;
+			}
+		case RAWSXP:
+			{
+				C_UInt8 *p = RAW(val);
+				if (IsAlt)
+					if (IsAlt2) ReadDosageAlt_p(p); else ReadDosageAlt(p);
+				else
+					ReadDosage(p);
+				break;
+			}
+		default:
+			throw ErrSeqArray("Invalid type (%d) in CApply_Variant_Dosage::ReadData()",
+				(int)TYPEOF(val));
+	}
 }
 
-void CApply_Variant_Dosage::ReadData(PyObject *val)
+SEXP CApply_Variant_Dosage::NeedRData(int &nProtected)
 {
-	void *ptr = numpy_getptr(val);
-	if (numpy_is_uint8(val))
-		ReadDosage((C_UInt8*)val);
-	else
-		ReadDosage((int*)ptr);
+	if (IsIntType())
+	{
+		if (VarIntDosage == NULL)
+		{
+			VarIntDosage = PROTECT(NEW_INTEGER(SampNum));
+			nProtected ++;
+		}
+		return VarIntDosage;
+	} else {
+		if (VarRawDosage == NULL)
+		{
+			VarRawDosage = PROTECT(NEW_RAW(SampNum));
+			nProtected ++;
+		}
+		return VarRawDosage;
+	}
 }
 
 void CApply_Variant_Dosage::ReadDosage(int *Base)
 {
 	int *p = (int *)ExtPtr2.get();
 	int missing = _ReadGenoData(p);
-
 	// count the number of reference allele
 	if (Ploidy == 2) // diploid
 	{
@@ -349,8 +464,7 @@ void CApply_Variant_Dosage::ReadDosage(int *Base)
 			{
 				if (*p == 0)
 				{
-					if (cnt != NA_INTEGER)
-						cnt ++;
+					if (cnt != NA_INTEGER) cnt ++;
 				} else if (*p == missing)
 					cnt = NA_INTEGER;
 			}
@@ -359,18 +473,66 @@ void CApply_Variant_Dosage::ReadDosage(int *Base)
 	}
 }
 
+void CApply_Variant_Dosage::ReadDosageAlt(int *Base)
+{
+	int *p = (int *)ExtPtr2.get();
+	int missing = _ReadGenoData(p);
+	// count the number of reference allele
+	if (Ploidy == 2) // diploid
+	{
+		vec_i32_cnt_dosage_alt2(p, Base, SampNum, 0, missing, NA_INTEGER);
+	} else {
+		for (int n=SampNum; n > 0; n--)
+		{
+			int cnt = 0;
+			for (int m=Ploidy; m > 0; m--, p++)
+			{
+				if (*p == missing)
+				{
+					cnt = NA_INTEGER;
+				} else if (*p != 0)
+				{
+					if (cnt != NA_INTEGER) cnt ++;
+				}
+			}
+			*Base ++ = cnt;
+		}
+	}
+}
+
+void CApply_Variant_Dosage::ReadDosageAlt_p(int *Base)
+{
+	int *p = (int *)ExtPtr2.get();
+	int missing = _ReadGenoData(p);
+	// count the number of reference allele
+	if (Ploidy == 2) // diploid
+	{
+		vec_i32_cnt_dosage_alt2_p(p, Base, SampNum, 0, missing, NA_INTEGER);
+	} else {
+		for (int n=SampNum; n > 0; n--)
+		{
+			int cnt = 0, non_miss = Ploidy;
+			for (int m=Ploidy; m > 0; m--, p++)
+			{
+				if (*p == missing)
+					non_miss --;
+				else if (*p != 0) cnt ++;
+			}
+			*Base ++ = (non_miss > 0) ? cnt : NA_INTEGER;
+		}
+	}
+}
+
 void CApply_Variant_Dosage::ReadDosage(C_UInt8 *Base)
 {
 	C_UInt8 *p = (C_UInt8 *)ExtPtr2.get();
 	C_UInt8 missing = _ReadGenoData(p);
-
 	// count the number of reference allele
 	if (Ploidy == 2) // diploid
 	{
 		vec_i8_cnt_dosage2((int8_t *)p, (int8_t *)Base, SampNum, 0,
-			missing, NA_UINT8);
+			missing, (C_Int8)NA_RAW);
 	} else {
-		C_UInt8 *p = (C_UInt8 *)ExtPtr.get();
 		for (int n=SampNum; n > 0; n--)
 		{
 			C_UInt8 cnt = 0;
@@ -378,18 +540,69 @@ void CApply_Variant_Dosage::ReadDosage(C_UInt8 *Base)
 			{
 				if (*p == 0)
 				{
-					if (cnt != NA_UINT8)
-						cnt ++;
+					if (cnt != NA_RAW) cnt ++;
 				} else if (*p == missing)
-					cnt = NA_UINT8;
+					cnt = NA_RAW;
 			}
 			*Base ++ = cnt;
 		}
 	}
 }
 
+void CApply_Variant_Dosage::ReadDosageAlt(C_UInt8 *Base)
+{
+	C_UInt8 *p = (C_UInt8 *)ExtPtr2.get();
+	C_UInt8 missing = _ReadGenoData(p);
+	// count the number of reference allele
+	if (Ploidy == 2) // diploid
+	{
+		vec_i8_cnt_dosage_alt2((int8_t *)p, (int8_t *)Base, SampNum, 0,
+			missing, (C_Int8)NA_RAW);
+	} else {
+		for (int n=SampNum; n > 0; n--)
+		{
+			C_UInt8 cnt = 0;
+			for (int m=Ploidy; m > 0; m--, p++)
+			{
+				if (*p == missing)
+				{
+					cnt = NA_RAW;
+				} else if (*p != 0)
+				{
+					if (cnt != NA_RAW) cnt ++;
+				}
+			}
+			*Base ++ = cnt;
+		}
+	}
+}
 
-/*
+void CApply_Variant_Dosage::ReadDosageAlt_p(C_UInt8 *Base)
+{
+	C_UInt8 *p = (C_UInt8 *)ExtPtr2.get();
+	C_UInt8 missing = _ReadGenoData(p);
+	// count the number of reference allele
+	if (Ploidy == 2) // diploid
+	{
+		vec_i8_cnt_dosage_alt2_p((int8_t *)p, (int8_t *)Base, SampNum, 0,
+			missing, (C_Int8)NA_RAW);
+	} else {
+		for (int n=SampNum; n > 0; n--)
+		{
+			C_UInt8 cnt = 0, non_miss = Ploidy;
+			for (int m=Ploidy; m > 0; m--, p++)
+			{
+				if (*p == missing)
+					non_miss --;
+				else if (*p != 0) cnt ++;
+			}
+			*Base ++ = (non_miss > 0) ? cnt : NA_RAW;
+		}
+	}
+}
+
+
+
 // =====================================================================
 // Object for reading phasing information variant by variant
 
@@ -427,8 +640,7 @@ void CApply_Variant_Phase::Init(CFileInfo &File, bool use_raw)
 		throw ErrSeqArray(ERR_DIM, VAR_NAME);
 
 	// initialize
-	MarginalSize = File.VariantNum();
-	MarginalSelect = File.Selection().pVariant();
+	InitMarginal(File);
 	SiteCount = ssize_t(DLen[1]) * DLen[2];
 	SampNum = File.SampleSelNum();
 	CellCount = SampNum * DLen[2];
@@ -454,7 +666,7 @@ void CApply_Variant_Phase::Init(CFileInfo &File, bool use_raw)
 	Reset();
 }
 
-void CApply_Variant_Phase::ReadData(PyObject* val)
+void CApply_Variant_Phase::ReadData(SEXP val)
 {
 	CdIterator it;
 	GDS_Iter_Position(Node, &it, ssize_t(Position)*SiteCount);
@@ -464,7 +676,7 @@ void CApply_Variant_Phase::ReadData(PyObject* val)
 		GDS_Iter_RDataEx(&it, INTEGER(val), SiteCount, svInt32, &Selection[0]);
 }
 
-PyObject* CApply_Variant_Phase::NeedArray(int &nProtected)
+SEXP CApply_Variant_Phase::NeedRData(int &nProtected)
 {
 	if (VarPhase == NULL)
 	{
@@ -473,7 +685,7 @@ PyObject* CApply_Variant_Phase::NeedArray(int &nProtected)
 		nProtected ++;
 		if (Ploidy > 2)
 		{
-			PyObject* dim = NEW_INTEGER(2);
+			SEXP dim = NEW_INTEGER(2);
 			int *p = INTEGER(dim);
 			p[0] = Ploidy-1; p[1] = SampNum;
 			SET_DIM(VarPhase, dim);
@@ -503,13 +715,13 @@ CApply_Variant_Info::CApply_Variant_Info(CFileInfo &File,
 	C_Int32 DLen[2];
 	GDS_Array_GetDim(Node, DLen, 2);
 	BaseNum = (DimCnt == 2) ? DLen[1] : 1;
-	VarIndex = &File.VarIndex(GDS_PATH_PREFIX(var_name, '@'));
+	VarIndex = &VarGetStruct(File, var_name).Index;
 	SVType = GDS_Array_GetSVType(Node);
 
 	Reset();
 }
 
-void CApply_Variant_Info::ReadData(PyObject* val)
+void CApply_Variant_Info::ReadData(SEXP val)
 {
 	C_Int64 IndexRaw;
 	int NumIndexRaw;
@@ -522,7 +734,10 @@ void CApply_Variant_Info::ReadData(PyObject* val)
 
 		if (COREARRAY_SV_INTEGER(SVType))
 		{
-			GDS_Array_ReadData(Node, st, cnt, INTEGER(val), svInt32);
+			if (TYPEOF(val) == LGLSXP)  // one byte for each element in Python
+				GDS_Array_ReadData(Node, st, cnt, LOGICAL(val), svInt8);
+			else
+				GDS_Array_ReadData(Node, st, cnt, INTEGER(val), svInt32);
 		} else if (COREARRAY_SV_FLOAT(SVType))
 		{
 			GDS_Array_ReadData(Node, st, cnt, REAL(val), svFloat64);
@@ -531,31 +746,31 @@ void CApply_Variant_Info::ReadData(PyObject* val)
 			vector<string> buffer(XLENGTH(val));
 			GDS_Array_ReadData(Node, st, cnt, &buffer[0], svStrUTF8);
 			for (size_t i=0; i < buffer.size(); i++)
-				SET_STRING_ELT(val, i, mkChar(buffer[i].c_str()));
+				SET_STRING_ELT(val, i, Rf_mkChar(buffer[i].c_str()));
 		}
 	}
 }
 
-PyObject* CApply_Variant_Info::NeedArray(int &nProtected)
+SEXP CApply_Variant_Info::NeedRData(int &nProtected)
 {
 	C_Int64 IndexRaw;
 	int NumIndexRaw;
 	VarIndex->GetInfo(Position, IndexRaw, NumIndexRaw);
 	if (NumIndexRaw <= 0) return R_NilValue;
 
-	map<int, PyObject*>::iterator it = VarList.find(NumIndexRaw);
+	map<int, SEXP>::iterator it = VarList.find(NumIndexRaw);
 	if (it == VarList.end())
 	{
-		PyObject* ans = RObject_GDS(Node, BaseNum*NumIndexRaw, nProtected, true);
+		SEXP ans = RObject_GDS(Node, BaseNum*NumIndexRaw, nProtected, true);
 		if (BaseNum > 1)
 		{
-			PyObject* dim = NEW_INTEGER(2);
+			SEXP dim = NEW_INTEGER(2);
 			int *p = INTEGER(dim);
 			p[0] = BaseNum; p[1] = NumIndexRaw;
 			SET_DIM(ans, dim);
 		}
 
-		VarList.insert(pair<int, PyObject*>(NumIndexRaw, ans));
+		VarList.insert(pair<int, SEXP>(NumIndexRaw, ans));
 		return ans;
 	} else
 		return it->second;
@@ -581,28 +796,21 @@ CApply_Variant_Format::CApply_Variant_Format(CFileInfo &File,
 void CApply_Variant_Format::Init(CFileInfo &File, const char *var_name)
 {
 	// initialize
-	Node = File.GetObj(var_name, TRUE);
+	Node = File.GetObj((string(var_name)+"/data").c_str(), TRUE);
 
 	// check
 	int DimCnt = GDS_Array_DimCnt(Node);
 	if (DimCnt != 2)
-	{
-		if (DimCnt == 3)
-			throw ErrSeqArray(ERR_DIM_EX, var_name,
-				"3-dim format variable is not a formal variable, please rerun 'seqVCF2GDs()'");
-		else
-			throw ErrSeqArray(ERR_DIM, var_name);
-	}
+		throw ErrSeqArray(ERR_DIM, var_name);
 	C_Int32 DLen[2];
 	GDS_Array_GetDim(Node, DLen, 2);
 	if (DLen[1] != File.SampleNum())
 		throw ErrSeqArray(ERR_DIM, var_name);
 
 	// initialize
+	InitMarginal(File);
 	SVType = GDS_Array_GetSVType(Node);
-	MarginalSize = File.VariantNum();
-	MarginalSelect = File.Selection().pVariant();
-	VarIndex = &File.VarIndex(GDS_PATH_PREFIX(var_name, '@'));
+	VarIndex = &VarGetStruct(File, var_name).Index;
 	SampNum = File.SampleSelNum();
 	_TotalSampNum = File.SampleNum();
 
@@ -613,7 +821,7 @@ void CApply_Variant_Format::Init(CFileInfo &File, const char *var_name)
 	Reset();
 }
 
-void CApply_Variant_Format::ReadData(PyObject* val)
+void CApply_Variant_Format::ReadData(SEXP val)
 {
 	C_Int64 IndexRaw;
 	int NumIndexRaw;
@@ -627,7 +835,10 @@ void CApply_Variant_Format::ReadData(PyObject* val)
 
 		if (COREARRAY_SV_INTEGER(SVType))
 		{
-			GDS_Array_ReadDataEx(Node, st, cnt, SelPtr, INTEGER(val), svInt32);
+			if (TYPEOF(val) == LGLSXP)  // one byte for each element in Python
+				GDS_Array_ReadDataEx(Node, st, cnt, SelPtr, LOGICAL(val), svInt8);
+			else
+				GDS_Array_ReadDataEx(Node, st, cnt, SelPtr, INTEGER(val), svInt32);
 		} else if (COREARRAY_SV_FLOAT(SVType))
 		{
 			GDS_Array_ReadDataEx(Node, st, cnt, SelPtr, REAL(val), svFloat64);
@@ -636,41 +847,33 @@ void CApply_Variant_Format::ReadData(PyObject* val)
 			vector<string> buffer(XLENGTH(val));
 			GDS_Array_ReadDataEx(Node, st, cnt, SelPtr, &buffer[0], svStrUTF8);
 			for (size_t i=0; i < buffer.size(); i++)
-				SET_STRING_ELT(val, i, mkChar(buffer[i].c_str()));
+				SET_STRING_ELT(val, i, Rf_mkChar(buffer[i].c_str()));
 		}
 	}
 }
 
-PyObject* CApply_Variant_Format::NeedArray(int &nProtected)
+SEXP CApply_Variant_Format::NeedRData(int &nProtected)
 {
 	C_Int64 IndexRaw;
 	int NumIndexRaw;
 	VarIndex->GetInfo(Position, IndexRaw, NumIndexRaw);
 	if (NumIndexRaw <= 0) return R_NilValue;
 
-	map<int, PyObject*>::iterator it = VarList.find(NumIndexRaw);
+	map<int, SEXP>::iterator it = VarList.find(NumIndexRaw);
 	if (it == VarList.end())
 	{
-		PyObject* ans = RObject_GDS(Node, SampNum*NumIndexRaw, nProtected, false);
-		PyObject* dim = NEW_INTEGER(2);
+		SEXP ans = RObject_GDS(Node, SampNum*NumIndexRaw, nProtected, false);
+		SEXP dim = NEW_INTEGER(2);
 		int *p = INTEGER(dim);
 		p[0] = SampNum; p[1] = NumIndexRaw;
 		SET_DIM(ans, dim);
 
-		PyObject* name_list = PROTECT(NEW_LIST(2));
-		PyObject* tmp = PROTECT(NEW_CHARACTER(2));
-		SET_STRING_ELT(tmp, 0, mkChar("sample"));
-		SET_STRING_ELT(tmp, 1, mkChar("index"));
-		SET_NAMES(name_list, tmp);
-		SET_DIMNAMES(ans, name_list);
-		UNPROTECT(2);
-
-		VarList.insert(pair<int, PyObject*>(NumIndexRaw, ans));
+		VarList.insert(pair<int, SEXP>(NumIndexRaw, ans));
 		return ans;
 	} else
 		return it->second;
 }
-*/
+
 
 
 // =====================================================================
@@ -682,19 +885,23 @@ CApply_Variant_NumAllele::CApply_Variant_NumAllele(CFileInfo &File):
 	strbuf.reserve(128);
 	fVarType = ctBasic;
 	Node = File.GetObj("allele", TRUE);
+	VarNode = NULL;
 	Reset();
 }
 
-PyObject* CApply_Variant_NumAllele::NeedArray()
+void CApply_Variant_NumAllele::ReadData(SEXP val)
 {
-	if (!VarNode) VarNode = numpy_new_int32(1);
-	return VarNode;
+	INTEGER(val)[0] = GetNumAllele();
 }
 
-void CApply_Variant_NumAllele::ReadData(PyObject *val)
+SEXP CApply_Variant_NumAllele::NeedRData(int &nProtected)
 {
-	int *p = (int*)numpy_getptr(val);
-	*p = GetNumAllele();
+	if (VarNode == NULL)
+	{
+		VarNode = PROTECT(NEW_INTEGER(1));
+		nProtected ++;
+	}
+	return VarNode;
 }
 
 int CApply_Variant_NumAllele::GetNumAllele()
@@ -704,14 +911,178 @@ int CApply_Variant_NumAllele::GetNumAllele()
 	return GetNumOfAllele(strbuf.c_str());
 }
 
+
+// =====================================================================
+// Object for reading reference allele variant by variant
+
+CApply_Variant_RefAllele::CApply_Variant_RefAllele(CFileInfo &File):
+	CApply_Variant(File)
+{
+	strbuf.reserve(128);
+	fVarType = ctBasic;
+	Node = File.GetObj("allele", TRUE);
+	VarNode = NULL;
+	Reset();
+}
+
+void CApply_Variant_RefAllele::ReadData(SEXP val)
+{
+	C_Int32 st = Position, one = 1;
+	GDS_Array_ReadData(Node, &st, &one, &strbuf, svStrUTF8);
+	const char *p = strbuf.c_str();
+	size_t m = 0;
+	for (const char *s=p; *s!=',' && *s!=0; s++) m++;
+	SET_STRING_ELT(val, 0, Rf_mkCharLen(p, m));
+}
+
+SEXP CApply_Variant_RefAllele::NeedRData(int &nProtected)
+{
+	if (VarNode == NULL)
+	{
+		VarNode = PROTECT(NEW_CHARACTER(1));
+		nProtected ++;
+	}
+	return VarNode;
 }
 
 
-extern "C"
-{
+// =====================================================================
+// Object for reading alternative allele(s) variant by variant
 
-/*
-using namespace PySeqArray;
+CApply_Variant_AltAllele::CApply_Variant_AltAllele(CFileInfo &File):
+	CApply_Variant(File)
+{
+	strbuf.reserve(128);
+	fVarType = ctBasic;
+	Node = File.GetObj("allele", TRUE);
+	VarNode = NULL;
+	Reset();
+}
+
+void CApply_Variant_AltAllele::ReadData(SEXP val)
+{
+	C_Int32 st = Position, one = 1;
+	GDS_Array_ReadData(Node, &st, &one, &strbuf, svStrUTF8);
+	const char *p = strbuf.c_str();
+	for (; *p!=',' && *p!=0;) p++;
+	if (*p == ',') p++;
+	SET_STRING_ELT(val, 0, Rf_mkChar(p));
+}
+
+SEXP CApply_Variant_AltAllele::NeedRData(int &nProtected)
+{
+	if (VarNode == NULL)
+	{
+		VarNode = PROTECT(NEW_CHARACTER(1));
+		nProtected ++;
+	}
+	return VarNode;
+}
+
+
+// =====================================================================
+// Object for reading chromosome:position variant by variant
+
+CApply_Variant_ChromPos::CApply_Variant_ChromPos(CFileInfo &File):
+	CApply_Variant(File)
+{
+	fVarType = ctBasic;
+	Node = File.GetObj("chromosome", TRUE);
+	ChromIndex = &File.Chromosome();
+	PosCache = &File.PositionCache();
+	VarNode = NULL;
+	Reset();
+}
+
+void CApply_Variant_ChromPos::ReadData(SEXP val)
+{
+	char buf[1024];
+	snprintf(buf, sizeof(buf), "%s:%d",
+		(*ChromIndex)[Position].c_str(), (*PosCache)[Position]);
+	SET_STRING_ELT(val, 0, Rf_mkChar(buf));
+}
+
+SEXP CApply_Variant_ChromPos::NeedRData(int &nProtected)
+{
+	if (VarNode == NULL)
+	{
+		VarNode = PROTECT(NEW_CHARACTER(1));
+		nProtected ++;
+	}
+	return VarNode;
+}
+
+
+// =====================================================================
+// Object for reading chromosome:position_allele variant by variant
+
+CApply_Variant_ChromPosAllele::CApply_Variant_ChromPosAllele(CFileInfo &File):
+	CApply_Variant(File)
+{
+	strbuf.reserve(128);
+	fVarType = ctBasic;
+	Node = File.GetObj("allele", TRUE);
+	ChromIndex = &File.Chromosome();
+	PosCache = &File.PositionCache();
+	VarNode = NULL;
+	Reset();
+}
+
+void CApply_Variant_ChromPosAllele::ReadData(SEXP val)
+{
+	C_Int32 st = Position, one = 1;
+	GDS_Array_ReadData(Node, &st, &one, &strbuf, svStrUTF8);
+	// replace commas with underscores in the allele string
+	for (size_t i=0; i < strbuf.size(); i++)
+		if (strbuf[i] == ',') strbuf[i] = '_';
+	char buf[8192];
+	snprintf(buf, sizeof(buf), "%s:%d_%s",
+		(*ChromIndex)[Position].c_str(), (*PosCache)[Position], strbuf.c_str());
+	SET_STRING_ELT(val, 0, Rf_mkChar(buf));
+}
+
+SEXP CApply_Variant_ChromPosAllele::NeedRData(int &nProtected)
+{
+	if (VarNode == NULL)
+	{
+		VarNode = PROTECT(NEW_CHARACTER(1));
+		nProtected ++;
+	}
+	return VarNode;
+}
+
+
+// =====================================================================
+// Object for reading the variant index variant by variant
+
+CApply_Variant_VariantIndex::CApply_Variant_VariantIndex(CFileInfo &File):
+	CApply_Variant(File)
+{
+	fVarType = ctBasic;
+	Node = NULL;
+	VarNode = NULL;
+	Reset();
+}
+
+void CApply_Variant_VariantIndex::ReadData(SEXP val)
+{
+	INTEGER(val)[0] = Position;  // starting from 0 in Python
+}
+
+SEXP CApply_Variant_VariantIndex::NeedRData(int &nProtected)
+{
+	if (VarNode == NULL)
+	{
+		VarNode = PROTECT(NEW_INTEGER(1));
+		nProtected ++;
+	}
+	return VarNode;
+}
+
+}
+
+
+using namespace SeqArray;
 
 // ===========================================================
 // Apply functions over margins on a working space
@@ -729,23 +1100,39 @@ COREARRAY_DLL_LOCAL const char *Txt_Apply_VarIdx[] =
 };
 
 
+/// a copy of the array (the buffer of a variable is reused for each variant)
+inline static SEXP copy_array(const SEXP &x)
+{
+	if (PyIsArray(x))
+		return SEXP::steal(PyArray_NewCopy(PYARRAY(x), NPY_CORDER));
+	else
+		return x;
+}
+
 
 /// Apply functions over margins on a working space
-COREARRAY_DLL_EXPORT PyObject* SEQ_Apply_Variant(PyObject* gdsfile, PyObject* var_name,
-	PyObject* FUN, PyObject* as_is, PyObject* var_index, PyObject* param, PyObject* rho)
+///   var_name: a str, or a list of str (then a dict is passed to FUN)
+///   FUN: FUN([index,] x, ...), the index starts from 0
+///   param: a dict of 'useraw' (None for auto), 'progress' and 'copy'
+///   rho: a tuple of the additional arguments passed to FUN, or None
+COREARRAY_DLL_LOCAL SEXP SEQ_Apply_Variant(SEXP gdsfile, SEXP var_name,
+	SEXP FUN, SEXP as_is, SEXP var_index, SEXP param, SEXP rho)
 {
-	PyObject* pam_use_raw = RGetListElement(param, "useraw");
-	if (!Rf_isLogical(pam_use_raw))
-		error("'.useraw' must be TRUE, FALSE or NA.");
-	int use_raw_flag = Rf_asLogical(pam_use_raw);
+	// None (NA): RAW if possible
+	int use_raw_flag = Rf_asLogical(RGetListElement(param, "useraw"));
 
 	int prog_flag = Rf_asLogical(RGetListElement(param, "progress"));
 	if (prog_flag == NA_LOGICAL)
-		error("'.progress' must be TRUE or FALSE.");
+		Rf_error("'progress' must be True or False.");
 
-	int dup_flag = Rf_asLogical(RGetListElement(param, "list_dup"));
-	if (dup_flag == NA_LOGICAL)
-		error("'.list_dup' must be TRUE or FALSE.");
+	// the buffer of a variable is reused for each variant; a copy is passed
+	// to FUN, unless copy=False when FUN does not keep the reference
+	const bool copy_flag = (Rf_asLogical(RGetListElement(param, "copy")) != FALSE);
+
+	if (!PyCallable_Check(FUN.get()))
+		Rf_error("'fun' must be callable.");
+	if (!Rf_isNull(rho) && !PyTuple_Check(rho.get()))
+		Rf_error("the additional arguments must be a tuple.");
 
 	COREARRAY_TRY
 
@@ -757,85 +1144,13 @@ COREARRAY_DLL_EXPORT PyObject* SEQ_Apply_Variant(PyObject* gdsfile, PyObject* va
 
 		// the number of selected variants
 		int nVariant = File.VariantSelNum();
-		if (nVariant <= 0)
-			throw ErrSeqArray("There is no selected variant.");
-
-
-		// ===========================================================
-		// initialize the GDS Node list
-
-		CVarApplyList NodeList;
-
-		// for-loop
-		for (int i=0; i < Rf_length(var_name); i++)
-		{
-			// the path of GDS variable
-			string s = CHAR(STRING_ELT(var_name, i));
-
-			if (s=="variant.id" || s=="allele" || s=="annotation/id" ||
-				s=="annotation/qual" || s=="annotation/filter")
-			{
-				NodeList.push_back(
-					new CApply_Variant_Basic(File, s.c_str()));
-			} else if (s == "position")
-			{
-				NodeList.push_back(new CApply_Variant_Pos(File));
-			} else if (s == "chromosome")
-			{
-				NodeList.push_back(new CApply_Variant_Chrom(File));
-			} else if (s == "genotype")
-			{
-				NodeList.push_back(
-					new CApply_Variant_Geno(File, use_raw_flag));
-			} else if (s == "phase")
-			{
-				NodeList.push_back(
-					new CApply_Variant_Phase(File, use_raw_flag!=FALSE));
-			} else if (strncmp(s.c_str(), "annotation/info/", 16) == 0)
-			{
-				NodeList.push_back(
-					new CApply_Variant_Info(File, s.c_str()));
-			} else if (strncmp(s.c_str(), "annotation/format/", 18) == 0)
-			{
-				s.append("/data");
-				NodeList.push_back(
-					new CApply_Variant_Format(File, s.c_str()));
-			} else if (s == "$dosage")
-			{
-				NodeList.push_back(
-					new CApply_Variant_Dosage(File, use_raw_flag));
-			} else if (s == "$num_allele")
-			{
-				NodeList.push_back(new CApply_Variant_NumAllele(File));
-			} else {
-				throw ErrSeqArray(
-					"'%s' is not a standard variable name, and the standard format:\n"
-					"    variant.id, position, chromosome, allele, annotation/id, annotation/qual, annotation/filter\n"
-					"    annotation/info/VARIABLE_NAME', annotation/format/VARIABLE_NAME",
-					s.c_str());
-			}
-		}
-
 
 		// ===========================================================
 		// as.is
 
-		Rconnection OutputConn = NULL;
-		PdGDSObj OutputGDS = NULL;
-		int DatType;
-		if (Rf_inherits(as_is, "connection"))
-		{
-			OutputConn = R_GetConnection(as_is);
-			DatType = 7;
-		} else if (Rf_inherits(as_is, "gdsn.class"))
-		{
-			OutputGDS = GDS_R_SEXP2Obj(as_is, FALSE);
-			DatType = 8;
-		} else {
-			DatType = MatchText(CHAR(STRING_ELT(as_is, 0)), Txt_Apply_AsIs);
-			if (DatType < 0)
-				throw ErrSeqArray("'as.is' is not valid!");
-		}
+		int DatType = MatchText(CHAR(STRING_ELT(as_is, 0)), Txt_Apply_AsIs);
+		if (DatType < 0)
+			throw ErrSeqArray("'as_is' is not valid!");
 
 		C_Int8 *R_rv_ptr = NULL;
 		switch (DatType)
@@ -864,104 +1179,162 @@ COREARRAY_DLL_EXPORT PyObject* SEQ_Apply_Variant(PyObject* gdsfile, PyObject* va
 			break;
 		}
 
-		// ===========================================================
-		// rho
-		if (!isEnvironment(rho))
-			throw ErrSeqArray("'rho' should be an environment");
+		if (nVariant <= 0) return rv_ans;
 
 
 		// ===========================================================
-		// initialize calling
+		// initialize the GDS Node list
 
-		PyObject* R_call_param = R_NilValue;
-		if (NodeList.size() > 1)
+		CVarApplyList NodeList;
+
+		// a str: the variable is passed to FUN; a list: a dict is passed
+		const bool single_var = PyUnicode_Check(var_name.get());
+		const int num_var = single_var ? 1 : Rf_length(var_name);
+		if (num_var <= 0)
+			throw ErrSeqArray("No variable name.");
+		vector<string> var_list(num_var);
+
+		// for-loop
+		for (int i=0; i < num_var; i++)
 		{
-			PROTECT(R_call_param = NEW_LIST(NodeList.size()));
-			nProtected ++;
-			// set name to R_call_param
-			SET_NAMES(R_call_param, GET_NAMES(var_name));
+			// the path of GDS variable
+			string s = CHAR(STRING_ELT(var_name, i));
+			var_list[i] = s;
+
+			if (s==VAR_ID || s==VAR_ALLELE || s==VAR_ANNOT_ID ||
+				s==VAR_ANNOT_QUAL || s==VAR_ANNOT_FILTER)
+			{
+				NodeList.push_back(
+					new CApply_Variant_Basic(File, s.c_str()));
+			} else if (s == VAR_POSITION)
+			{
+				NodeList.push_back(new CApply_Variant_Pos(File));
+			} else if (s == VAR_CHROM)
+			{
+				NodeList.push_back(new CApply_Variant_Chrom(File));
+			} else if (s == VAR_GENOTYPE)
+			{
+				NodeList.push_back(
+					new CApply_Variant_Geno(File, use_raw_flag));
+			} else if (s == VAR_PHASE)
+			{
+				NodeList.push_back(
+					new CApply_Variant_Phase(File, use_raw_flag!=FALSE));
+			} else if (strncmp(s.c_str(), "annotation/info/", 16) == 0)
+			{
+				NodeList.push_back(
+					new CApply_Variant_Info(File, s.c_str()));
+			} else if (strncmp(s.c_str(), "annotation/format/", 18) == 0)
+			{
+				NodeList.push_back(
+					new CApply_Variant_Format(File, s.c_str()));
+			} else if (s == VAR_DOSAGE)
+			{
+				NodeList.push_back(
+					new CApply_Variant_Dosage(File, use_raw_flag, false, false));
+			} else if (s == VAR_DOSAGE_ALT)
+			{
+				NodeList.push_back(
+					new CApply_Variant_Dosage(File, use_raw_flag, true, false));
+			} else if (s == VAR_DOSAGE_ALT2)
+			{
+				NodeList.push_back(
+					new CApply_Variant_Dosage(File, use_raw_flag, true, true));
+			} else if (s == VAR_NUM_ALLELE)
+			{
+				NodeList.push_back(new CApply_Variant_NumAllele(File));
+			} else if (s == VAR_REF_ALLELE)
+			{
+				NodeList.push_back(new CApply_Variant_RefAllele(File));
+			} else if (s == VAR_ALT_ALLELE)
+			{
+				NodeList.push_back(new CApply_Variant_AltAllele(File));
+			} else if (s == VAR_CHROM_POS)
+			{
+				NodeList.push_back(new CApply_Variant_ChromPos(File));
+			} else if (s == VAR_CHROM_POS_ALLELE)
+			{
+				NodeList.push_back(new CApply_Variant_ChromPosAllele(File));
+			} else if (s == VAR_VARIANT_INDEX)
+			{
+				NodeList.push_back(new CApply_Variant_VariantIndex(File));
+			} else {
+				throw ErrSeqArray(
+					"'%s' is not a valid variable name. See help(apply)",
+					s.c_str());
+			}
 		}
+
 
 		// ===============================================================
 		// var.index
 		int VarIdx = MatchText(CHAR(STRING_ELT(var_index, 0)), Txt_Apply_VarIdx);
 		if (VarIdx < 0)
-			throw ErrSeqArray("'var.index' is not valid!");
+			throw ErrSeqArray("'var_index' is not valid!");
 
-		PyObject* R_fcall;
-		PyObject* R_Index = NULL;
-		if (VarIdx > 0)
-		{
-			PROTECT(R_Index = NEW_INTEGER(1));
-			nProtected ++;
-			PROTECT(R_fcall = LCONS(FUN, LCONS(R_Index,
-				LCONS(R_call_param, LCONS(R_DotsSymbol, R_NilValue)))));
-			nProtected ++;
-		} else {
-			PROTECT(R_fcall = LCONS(FUN,
-				LCONS(R_call_param, LCONS(R_DotsSymbol, R_NilValue))));
-			nProtected ++;
-		}
-
-		map<PyObject*, PyObject*> R_fcall_map;
-		R_fcall_map[R_call_param] = R_fcall;
+		// the arguments of FUN: [index,] x, ...
+		const Py_ssize_t n_extra =
+			Rf_isNull(rho) ? 0 : PyTuple_GET_SIZE(rho.get());
+		const Py_ssize_t i_x = (VarIdx > 0) ? 1 : 0;
 
 
 		// ===========================================================
 		// for-loop calling
 
-		CProgressStdOut progress(nVariant, prog_flag);
+		CProgress progress(nVariant, R_NilValue, prog_flag);
 
 		int ans_index = 0;
 		do {
+			SEXP R_fcall = SEXP::steal(PyTuple_New(i_x + 1 + n_extra));
+
+			// the index starting from 0
 			switch (VarIdx)
 			{
 			case 1:  // relative
-				INTEGER(R_Index)[0] = ans_index + 1; break;
+				PyTuple_SET_ITEM(R_fcall.get(), 0,
+					Rf_ScalarInteger(ans_index).release());
+				break;
 			case 2:  // absolute
-				INTEGER(R_Index)[0] = NodeList[0]->Position + 1; break;
+				PyTuple_SET_ITEM(R_fcall.get(), 0,
+					Rf_ScalarInteger(NodeList[0]->Position).release());
+				break;
 			}
 
-			if (NodeList.size() <= 1)
+			SEXP R_call_param;
+			if (single_var)
 			{
-				R_call_param = NodeList[0]->NeedArray(nProtected);
-				map<PyObject*, PyObject*>::iterator it = R_fcall_map.find(R_call_param);
-				if (it == R_fcall_map.end())
-				{
-					if (VarIdx > 0)
-					{
-						PROTECT(R_fcall = LCONS(FUN, LCONS(R_Index,
-							LCONS(R_call_param, LCONS(R_DotsSymbol, R_NilValue)))));
-					} else {
-						PROTECT(R_fcall = LCONS(FUN,
-							LCONS(R_call_param, LCONS(R_DotsSymbol, R_NilValue))));
-					}
-					nProtected ++;
-					R_fcall_map[R_call_param] = R_fcall;
-				} else
-					R_fcall = it->second;
-
+				R_call_param = NodeList[0]->NeedRData(nProtected);
 				NodeList[0]->ReadData(R_call_param);
-
+				if (copy_flag) R_call_param = copy_array(R_call_param);
 			} else {
+				R_call_param = SEXP::steal(PyDict_New());
 				CVarApply **p = &NodeList[0];
-				size_t n = NodeList.size();
-				for (size_t i=0; i < n; i++, p++)
+				for (int i=0; i < num_var; i++, p++)
 				{
-					PyObject* tmp = (*p)->NeedArray(nProtected);
+					SEXP tmp = (*p)->NeedRData(nProtected);
 					(*p)->ReadData(tmp);
-					SET_ELEMENT(R_call_param, i, tmp);
+					if (copy_flag) tmp = copy_array(tmp);
+					if (PyDict_SetItemString(R_call_param.get(),
+							var_list[i].c_str(), tmp.get()) < 0)
+						throw ErrPython();
 				}
 			}
+			PyTuple_SET_ITEM(R_fcall.get(), i_x, R_call_param.release());
 
-			// call R function
-			PyObject* val = eval(R_fcall, rho);
+			for (Py_ssize_t i=0; i < n_extra; i++)
+			{
+				PyObject *v = PyTuple_GET_ITEM(rho.get(), i);
+				Py_INCREF(v);
+				PyTuple_SET_ITEM(R_fcall.get(), i_x + 1 + i, v);
+			}
+
+			// call the Python function
+			SEXP val = SEXP::steal(PyObject_CallObject(FUN.get(), R_fcall.get()));
 
 			// store data
 			switch (DatType)
 			{
 			case 1:  // list
-				if (dup_flag) val = duplicate(val);
 				SET_ELEMENT(rv_ans, ans_index, val);
 				break;
 			case 2:  // integer
@@ -973,47 +1346,26 @@ COREARRAY_DLL_EXPORT PyObject* SEQ_Apply_Variant(PyObject* gdsfile, PyObject* va
 				R_rv_ptr += sizeof(double);
 				break;
 			case 4:  // character
-				SET_STRING_ELT(rv_ans, ans_index, Rf_asChar(val));
+				if (!PyUnicode_Check(val.get()))
+					val = SEXP::steal(PyObject_Str(val.get()));
+				SET_STRING_ELT(rv_ans, ans_index, val);
 				break;
-			case 5:  // logical
-				*((int*)R_rv_ptr) = Rf_asLogical(val);
-				R_rv_ptr += sizeof(int);
+			case 5:  // logical (one byte for each element)
+				*R_rv_ptr = (Rf_asLogical(val) == TRUE);
+				R_rv_ptr ++;
 				break;
 			case 6:  // raw
 				*R_rv_ptr = Rf_asInteger(val);
 				R_rv_ptr ++;
 				break;
-			case 7:  // connection
-				if (OutputConn->text)
-				{
-					if (Rf_isList(val))
-					{
-						throw ErrSeqArray("the user-defined function should return a character vector.");
-					} else if (!Rf_isString(val))
-					{
-						val = AS_CHARACTER(val);
-					}
-					size_t n = XLENGTH(val);
-					for (size_t i=0; i < n; i++)
-					{
-						ConnPutText(OutputConn, "%s\n", CHAR(STRING_ELT(val, i)));
-					}
-				} else {
-					if (TYPEOF(val) != RAWSXP)
-						throw ErrSeqArray("the user-defined function should return a RAW vector.");
-					size_t n = XLENGTH(val);
-					size_t m = R_WriteConnection(OutputConn, RAW(val), n);
-					if (n != m)
-						throw ErrSeqArray("error in writing to a connection.");
-				}
-				break;
-			case 8:  // gdsn.class
-				RAppendGDS(OutputGDS, val);
-				break;
 			}
 			ans_index ++;
 
 			progress.Forward();
+
+			// Ctrl-C
+			if (((ans_index & 0xFF) == 0) && (PyErr_CheckSignals() < 0))
+				throw ErrPython();
 
 		// check the end
 		} while (NodeList.CallNext());
@@ -1023,6 +1375,5 @@ COREARRAY_DLL_EXPORT PyObject* SEQ_Apply_Variant(PyObject* gdsfile, PyObject* va
 
 	COREARRAY_CATCH
 }
-*/
 
-} // extern "C"
+PY_EXPORT7(SEQ_Apply_Variant)

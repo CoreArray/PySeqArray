@@ -2,33 +2,37 @@
 //
 // Index.cpp: Indexing Objects
 //
-// Copyright (C) 2017    Xiuwen Zheng
+// Copyright (C) 2016-2026    Xiuwen Zheng
 //
-// This file is part of PySeqArray.
+// This file is part of SeqArray.
 //
-// PySeqArray is free software: you can redistribute it and/or modify it
+// SeqArray is free software: you can redistribute it and/or modify it
 // under the terms of the GNU General Public License Version 3 as
 // published by the Free Software Foundation.
 //
-// PySeqArray is distributed in the hope that it will be useful, but
+// SeqArray is distributed in the hope that it will be useful, but
 // WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with PySeqArray.
+// along with SeqArray.
 // If not, see <http://www.gnu.org/licenses/>.
 
+#include <cstdio>
+#include <algorithm>
 #include "Index.h"
-#include <numpy/arrayobject.h>
+#include <sys/stat.h>
 
 using namespace std;
 
 
-namespace PySeqArray
+namespace SeqArray
 {
 
-static double NaN = 0.0/0.0;
+static const char *ERR_INDEX_VALUE =
+	"'%s' should not contain negative values or NA (replaced by zero).";
+
 
 // ===========================================================
 // Indexing object
@@ -36,13 +40,14 @@ static double NaN = 0.0/0.0;
 
 CIndex::CIndex()
 {
-	TotalLength = 0;
-	Position = 0;
+	TotalLength = Position = 0;
 	AccSum = 0;
 	AccIndex = AccOffset = 0;
+	has_index = false;
+	val_max = 0;
 }
 
-void CIndex::Init(PdContainer Obj)
+void CIndex::Init(PdContainer Obj, const char *varname)
 {
 	Values.clear();
 	Lengths.clear();
@@ -56,6 +61,7 @@ void CIndex::Init(PdContainer Obj)
 	TotalLength = n;
 	int last = -1;
 	C_UInt32 repeat = 0;
+	bool if_neg_val = false;
 
 	while (n > 0)
 	{
@@ -65,7 +71,7 @@ void CIndex::Init(PdContainer Obj)
 		for (int *p = Buffer; m > 0; m--)
 		{
 			int v = *p++;
-			if (v < 0) v = 0;
+			if (v < 0) { v = 0; if_neg_val = true; }
 			if (v == last)
 			{
 				repeat ++;
@@ -79,7 +85,6 @@ void CIndex::Init(PdContainer Obj)
 			}
 		}
 	}
-
 	if (repeat > 0)
 	{
 		Values.push_back(last);
@@ -89,6 +94,13 @@ void CIndex::Init(PdContainer Obj)
 	Position = 0;
 	AccSum = 0;
 	AccIndex = AccOffset = 0;
+	has_index = true;
+	val_max = 0;
+	for (size_t i=0; i < Values.size(); i++)
+		if (Values[i] > val_max) val_max = Values[i];
+
+	if (if_neg_val && varname)
+		Rf_warning(ERR_INDEX_VALUE, varname);
 }
 
 void CIndex::InitOne(int num)
@@ -101,6 +113,8 @@ void CIndex::InitOne(int num)
 	Position = 0;
 	AccSum = 0;
 	AccIndex = AccOffset = 0;
+	has_index = false;
+	val_max = 1;
 }
 
 void CIndex::GetInfo(size_t pos, C_Int64 &Sum, int &Value)
@@ -132,14 +146,12 @@ void CIndex::GetInfo(size_t pos, C_Int64 &Sum, int &Value)
 	Value = Values[AccIndex];
 }
 
-PyObject* CIndex::GetLen_Sel(const C_BOOL sel[])
+SEXP CIndex::GetLen_Sel(const C_BOOL sel[])
 {
 	size_t n;
 	const C_BOOL *p = (C_BOOL *)vec_i8_cnt_nonzero_ptr((const int8_t *)sel,
 		TotalLength, &n);
-	// create a numpy array object
-	npy_intp dims[1] = { (npy_intp)n };
-	PyObject *ans = PyArray_SimpleNew(1, dims, NPY_INT32);
+	SEXP ans = NEW_INTEGER(n);
 	if (n > 0)
 	{
 		int *pV = &Values[0];
@@ -161,7 +173,7 @@ PyObject* CIndex::GetLen_Sel(const C_BOOL sel[])
 			}
 		}
 		// get lengths
-		int *pAns = (int*)PyArray_DATA(ans);
+		int *pAns = INTEGER(ans);
 		while (n > 0)
 		{
 			if (L == 0)
@@ -180,15 +192,13 @@ PyObject* CIndex::GetLen_Sel(const C_BOOL sel[])
 	return ans;
 }
 
-PyObject* CIndex::GetLen_Sel(const C_BOOL sel[], int &out_var_start,
+SEXP CIndex::GetLen_Sel(const C_BOOL sel[], int &out_var_start,
 	int &out_var_count, vector<C_BOOL> &out_var_sel)
 {
 	size_t n;
 	const C_BOOL *p = (C_BOOL *)vec_i8_cnt_nonzero_ptr((const int8_t *)sel,
 		TotalLength, &n);
-	// create a numpy array object
-	npy_intp dims[1] = { (npy_intp)n };
-	PyObject *ans = PyArray_SimpleNew(1, dims, NPY_INT32);
+	SEXP ans = NEW_INTEGER(n);
 	out_var_start = 0;
 	out_var_count = 0;
 
@@ -217,7 +227,7 @@ PyObject* CIndex::GetLen_Sel(const C_BOOL sel[], int &out_var_start,
 		int *pVV = pV;
 		C_UInt32 *pLL = pL;
 		size_t LL = L;
-		int *pAns = (int*)PyArray_DATA(ans);
+		int *pAns = INTEGER(ans);
 		for (size_t m=n; m > 0; )
 		{
 			if (L == 0)
@@ -271,7 +281,7 @@ CGenoIndex::CGenoIndex()
 	AccIndex = AccOffset = 0;
 }
 
-void CGenoIndex::Init(PdContainer Obj)
+void CGenoIndex::Init(PdContainer Obj, const char *varname)
 {
 	Values.clear();
 	Lengths.clear();
@@ -285,6 +295,7 @@ void CGenoIndex::Init(PdContainer Obj)
 	TotalLength = n;
 	C_UInt16 last = 0xFFFF;
 	C_UInt32 repeat = 0;
+	bool if_neg_val = false;
 
 	while (n > 0)
 	{
@@ -294,7 +305,7 @@ void CGenoIndex::Init(PdContainer Obj)
 		for (C_UInt16 *p = Buffer; m > 0; m--)
 		{
 			C_UInt16 v = *p++;
-			if (v < 0) v = 0;
+			if (v < 0) { v = 0; if_neg_val = true; }
 			if (v == last)
 			{
 				repeat ++;
@@ -318,6 +329,8 @@ void CGenoIndex::Init(PdContainer Obj)
 	Position = 0;
 	AccSum = 0;
 	AccIndex = AccOffset = 0;
+	if (if_neg_val && varname)
+		Rf_warning(ERR_INDEX_VALUE, varname);
 }
 
 void CGenoIndex::GetInfo(size_t pos, C_Int64 &Sum, C_UInt8 &Value)
@@ -359,6 +372,11 @@ CChromIndex::CChromIndex() { }
 
 void CChromIndex::AddChrom(PdGDSFolder Root)
 {
+	static const char *WARN_MSG =
+		"Warning: @chrom_rle_val and @chrom_rle_len are not correct, "
+		"please call 'seqOptimize(..., target='chromosome') to update "
+		"the chromosome indexing.";
+
 	PdAbstractArray varVariant = GDS_Node_Path(Root, "variant.id", TRUE);
 	C_Int32 NumVariant = GDS_Array_GetTotalCount(varVariant);
 
@@ -369,19 +387,67 @@ void CChromIndex::AddChrom(PdGDSFolder Root)
 		throw ErrSeqArray("Invalid dimension of 'chromosome'.");
 	if (NumChrom <= 0) return;
 
+	// initialize Map and RleChr
+	Map.clear();
+	RleChr.Clear();
+
+	// check whether RLE representation of chromosome
+	PdAbstractArray rle_val = GDS_Node_Path(Root, "@chrom_rle_val", FALSE);
+	PdAbstractArray rle_len = GDS_Node_Path(Root, "@chrom_rle_len", FALSE);
+	if (rle_val && rle_len)
+	{
+		C_Int32 n1 = GDS_Array_GetTotalCount(rle_val);
+		C_Int32 n2 = GDS_Array_GetTotalCount(rle_len);
+		if (GDS_Array_DimCnt(rle_val)==1 && GDS_Array_DimCnt(rle_len)==1 &&
+			(n1 == n2))
+		{
+			vector<string> val(n1);
+			vector<C_Int32> len(n1);
+			C_Int32 idx = 0;
+			GDS_Array_ReadData(rle_val, &idx, &n1, &val[0], svStrUTF8);
+			GDS_Array_ReadData(rle_len, &idx, &n1, &len[0], svInt32);
+			GDS_Node_Unload(rle_val);
+			GDS_Node_Unload(rle_len);
+
+			int ntot = 0;
+			for (int i=0; i < n1; i++) ntot += len[i];
+			if (ntot == NumVariant)
+			{
+				TRange rng;
+				rng.Start = 0;
+				for (int i=0; i < n1; i++)
+				{
+					rng.Length = len[i];
+					Map[val[i]].push_back(rng);
+					rng.Start += rng.Length;
+					RleChr.Add(val[i], len[i]);
+				}
+				RleChr.Init();
+				return;
+			} else
+				throw ErrSeqArray(WARN_MSG);
+		} else {
+			// GDS_Node_Unload(rle_val);
+			// GDS_Node_Unload(rle_len);
+			throw ErrSeqArray(WARN_MSG);
+		}
+	} else if (rle_val || rle_len)
+	{
+		// if (rle_val) GDS_Node_Unload(rle_val);
+		// if (rle_len) GDS_Node_Unload(rle_len);
+		throw ErrSeqArray(WARN_MSG);
+	}
+
+	// no stored RLE representation
+
 	C_Int32 idx=0, len=1;
 	string last;
 	GDS_Array_ReadData(varChrom, &idx, &len, &last, svStrUTF8);
 	idx ++;
 
 	TRange rng;
-	rng.Start = 0;
-	rng.Length = 1;
-
-	Map.clear();
-	PosToChr.Clear();
-
-	const C_Int32 NMAX = 4096;
+	rng.Start = 0; rng.Length = 1;
+	const C_Int32 NMAX = 8192;
 	string txt[NMAX];
 
 	while (idx < NumChrom)
@@ -396,7 +462,7 @@ void CChromIndex::AddChrom(PdGDSFolder Root)
 				rng.Length ++;
 			} else {
 				Map[last].push_back(rng);
-				PosToChr.Add(last, rng.Length);
+				RleChr.Add(last, rng.Length);
 				last = string(txt[i].begin(), txt[i].end());
 				rng.Start = idx + i;
 				rng.Length = 1;
@@ -406,8 +472,8 @@ void CChromIndex::AddChrom(PdGDSFolder Root)
 	}
 
 	Map[last].push_back(rng);
-	PosToChr.Add(last, rng.Length);
-	PosToChr.Init();
+	RleChr.Add(last, rng.Length);
+	RleChr.Init();
 }
 
 void CChromIndex::Clear()
@@ -469,8 +535,18 @@ bool CRangeSet::IsIncluded(int point)
 {
 	TRange rng;
 	rng.Start = rng.End = point;
-	set<TRange, less_range>::iterator it = _RangeSet.find(rng);
-	return it != _RangeSet.end();
+	set<TRange, less_range>::iterator p = _RangeSet.find(rng);
+	return (p != _RangeSet.end()) && (p->Start <= point) && (point <= p->End);
+}
+
+void CRangeSet::GetRanges(int Start[], int End[])
+{
+	set<TRange, less_range>::const_iterator it = _RangeSet.begin();
+	for (size_t n=_RangeSet.size(); n > 0; n--, it++)
+	{
+		*Start++ = it->Start;
+		*End++   = it->End;
+	}
 }
 
 
@@ -479,20 +555,582 @@ bool CRangeSet::IsIncluded(int point)
 // SeqArray GDS file information
 // ===========================================================
 
+// pack n bytes (FALSE or non-zero) to bits: byte i of src is stored in bit
+//     (i % 8) of dst[i / 8], and dst has (n+7)/8 bytes with zero padding bits
+static void pack_bits(const C_BOOL *src, size_t n, C_UInt8 *dst)
+{
+	for (; n >= 8; n -= 8, src += 8)
+	{
+		*dst++ = (src[0] != 0) | ((src[1] != 0) << 1) | ((src[2] != 0) << 2) |
+			((src[3] != 0) << 3) | ((src[4] != 0) << 4) | ((src[5] != 0) << 5) |
+			((src[6] != 0) << 6) | ((src[7] != 0) << 7);
+	}
+	if (n > 0)
+	{
+		C_UInt8 b = 0;
+		for (size_t i=0; i < n; i++)
+			if (src[i] != 0) b |= (1 << i);
+		*dst = b;
+	}
+}
+
+// unpack n bits (see pack_bits) to n bytes of TRUE or FALSE
+static void unpack_bits(const C_UInt8 *src, size_t n, C_BOOL *dst)
+{
+	for (; n >= 8; n -= 8, dst += 8)
+	{
+		C_UInt8 b = *src++;
+		dst[0] = b & 0x01; dst[1] = (b >> 1) & 0x01;
+		dst[2] = (b >> 2) & 0x01; dst[3] = (b >> 3) & 0x01;
+		dst[4] = (b >> 4) & 0x01; dst[5] = (b >> 5) & 0x01;
+		dst[6] = (b >> 6) & 0x01; dst[7] = (b >> 7) & 0x01;
+	}
+	if (n > 0)
+	{
+		C_UInt8 b = *src;
+		for (size_t i=0; i < n; i++)
+			dst[i] = (b >> i) & 0x01;
+	}
+}
+
+// return the index of the first non-zero bit in [start, n) of a bit vector
+//     (see pack_bits), or n if there is no non-zero bit
+static size_t find_true_bit(const C_UInt8 *bits, size_t start, size_t n)
+{
+	size_t i = start;
+	while (i < n)
+	{
+		C_UInt8 b = bits[i >> 3] >> (i & 0x07);
+		if (b)
+		{
+			while (!(b & 0x01)) { b >>= 1; i++; }
+			return (i < n) ? i : n;
+		}
+		i = (i | 0x07) + 1;  // the first bit of the next byte
+	}
+	return n;
+}
+
+
+// the value of TSelection::_pSample or _pVariant when packed in bit vectors
+static C_BOOL *const SEL_PACKED = (C_BOOL*)1;
+
+TSelection::TSelection(CFileInfo &File)
+{
+	Link = NULL;
+	if (File.Ploidy() <= 0)
+		throw ErrSeqArray("Unable to determine ploidy.");
+	numPloidy = File.Ploidy();
+	numSamp = File.SampleNum();
+	numVar = File.VariantNum();
+	// all selected, and the arrays are allocated when they are needed
+	_pSample = _pVariant = NULL;
+	pFlagGenoSel = NULL;
+	varTrueNum = -1; varStart = varEnd = 0;
+}
+
+TSelection::~TSelection()
+{
+	if (_pSample != SEL_PACKED) delete[] _pSample;
+	if (_pVariant != SEL_PACKED) delete[] _pVariant;
+	_pSample = _pVariant = NULL;
+	ClearStructSample();
+	Link = NULL;
+}
+
+C_BOOL *TSelection::pSample()
+{
+	if (!_pSample)
+	{
+		_pSample = new C_BOOL[numSamp];
+		memset(_pSample, TRUE, numSamp);
+	}
+	return _pSample;
+}
+
+C_BOOL *TSelection::pVariant()
+{
+	if (!_pVariant)
+	{
+		_pVariant = new C_BOOL[numVar];
+		memset(_pVariant, TRUE, numVar);
+	}
+	return _pVariant;
+}
+
+void TSelection::SelectAllSample()
+{
+	// the allocated array is kept, since it might be used by other objects
+	if (_pSample) memset(_pSample, TRUE, numSamp);
+}
+
+void TSelection::SelectAllVariant()
+{
+	// the allocated array is kept, since it might be used by other objects
+	if (_pVariant) memset(_pVariant, TRUE, numVar);
+}
+
+TSelection::TSampStruct *TSelection::GetStructSample()
+{
+	// the block size considered in the block reading
+	static ptrdiff_t block_size = 512;
+	// the sample selection
+	C_BOOL *const pSamp = pSample();
+
+	if (!pFlagGenoSel)
+	{
+		const size_t SIZE = numSamp * numPloidy;
+		pFlagGenoSel = new C_BOOL[SIZE];  // set the output
+		C_BOOL *p = pFlagGenoSel, *s = pSamp;
+		memset(p, TRUE, SIZE);
+		for (size_t n=numSamp; n > 0; n--)
+		{
+			if (*s++ == FALSE)
+			{
+				for (size_t m=numPloidy; m > 0; m--) *p++ = FALSE;
+			} else {
+				p += numPloidy;
+			}
+		}
+	}
+
+	if (pSampList.empty())
+	{
+		TSampStruct ss, last;
+		last.length = last.offset = 0; last.sel = NULL;
+		C_BOOL *pSt = pSamp, *pEnd = pSamp + numSamp;
+		// find the first TRUE
+		while (pSt<pEnd && !*pSt) pSt++;
+		// for-loop all TRUE blocks
+		for (; pSt < pEnd; )
+		{
+			// find the last TRUE of the TRUE block
+			C_BOOL *pE = pSt;
+			while (pE<pEnd && *pE) pE++;
+			// find the first TRUE of the next TRUE block
+			C_BOOL *pSt2 = pE;
+			while (pSt2<pEnd && !*pSt2) pSt2++;
+			//
+			if (pE-pSt >= block_size)
+			{
+				// TRUE block: long enough
+				if (last.length > 0)
+				{
+					pSampList.push_back(last);
+					last.length = 0;
+				}
+				ss.length = (pE - pSt) * numPloidy;
+				ss.offset = (pSt - pSamp) * numPloidy;
+				ss.sel = NULL;
+				pSampList.push_back(ss);
+			} else if (pSt2-pE >= block_size)
+			{
+				// TRUE block: short, but far away from the next TRUE block
+				if (last.length > 0)
+				{
+					// merge with the last block
+					last.length = (pE - pSamp) * numPloidy - last.offset;
+					if (!last.sel)
+						last.sel = pFlagGenoSel + last.offset;
+					pSampList.push_back(last);
+					last.length = 0;
+				} else {
+					ss.length = (pE - pSt) * numPloidy;
+					ss.offset = (pSt - pSamp) * numPloidy;
+					ss.sel = NULL;
+					pSampList.push_back(ss);
+				}
+			} else {
+				// sparse
+				if (last.length > 0)
+				{
+					// merge with the last block
+					last.length = (pE - pSamp) * numPloidy - last.offset;
+					if (!last.sel)
+						last.sel = pFlagGenoSel + last.offset;
+				} else {
+					last.length = (pE - pSt) * numPloidy;
+					last.offset = (pSt - pSamp) * numPloidy;
+					last.sel = NULL;
+				}
+			}
+			// at last
+			pSt = pSt2;
+		}
+
+		// the ending one
+		if (last.length > 0)
+			pSampList.push_back(last);
+		ss.length = ss.offset = 0; ss.sel = NULL;
+		pSampList.push_back(ss);
+	}
+
+	{
+		// check
+		ssize_t num = 0;
+		TSampStruct *p = &pSampList[0];
+		for (; p->length > 0; p++)
+		{
+			if (p->sel)
+				num += GetNumOfTRUE(p->sel, p->length);
+			else
+				num += p->length;
+		}
+		ssize_t num_samp = GetNumOfTRUE(pSamp, numSamp);
+		if (num_samp*int(numPloidy) != num)
+			throw ErrSeqArray("Internal error when preparing structure for selected samples, please email to zhengxwen@gmail.com.");
+	}
+
+	return &pSampList[0];
+}
+
+void TSelection::ClearStructSample()
+{
+	if (pFlagGenoSel)
+	{
+		delete[] pFlagGenoSel;
+		pFlagGenoSel = NULL;
+	}
+	pSampList.clear();
+}
+
+void TSelection::GetStructVariant()
+{
+	if (varTrueNum < 0)
+	{
+		if (!_pVariant)
+		{
+			// all variants are selected
+			varStart = 0; varEnd = varTrueNum = numVar;
+			return;
+		}
+		C_BOOL *end = _pVariant + numVar;
+		C_BOOL *p = VEC_BOOL_FIND_TRUE(_pVariant, end);
+		varStart = p - _pVariant;
+		C_BOOL *last = end - 1;
+		size_t num = 0;
+		for (; p < end; p++)
+			if (*p) { num++; last = p; }
+		varTrueNum = num;
+		varEnd = last + 1 - _pVariant;
+	}
+}
+
+void TSelection::ClearSelectVariant()
+{
+	if ((varTrueNum < 0) || !_pVariant)
+	{
+		memset(pVariant(), 0, numVar);
+	} else {
+		memset(_pVariant+varStart, 0, varEnd-varStart);
+	}
+	varTrueNum = varStart = varEnd = 0;
+}
+
+void TSelection::ClearStructVariant()
+{
+	varTrueNum = -1;
+	varStart = varEnd = 0;
+}
+
+void TSelection::Pack()
+{
+	// NULL (all selected) is kept, only the allocated arrays are packed
+	const bool ps = _pSample && (_pSample != SEL_PACKED);
+	const bool pv = _pVariant && (_pVariant != SEL_PACKED);
+	// allocate first, so nothing is changed if it fails
+	if (ps) bitSample.resize((numSamp + 7) / 8);
+	if (pv) bitVariant.resize((numVar + 7) / 8);
+	if (ps)
+	{
+		pack_bits(_pSample, numSamp, bitSample.data());
+		delete[] _pSample; _pSample = SEL_PACKED;
+	}
+	if (pv)
+	{
+		pack_bits(_pVariant, numVar, bitVariant.data());
+		delete[] _pVariant; _pVariant = SEL_PACKED;
+	}
+}
+
+void TSelection::Unpack()
+{
+	// allocate first, so nothing is changed if it fails
+	C_BOOL *s = NULL, *v = NULL;
+	if (_pSample == SEL_PACKED)
+		s = new C_BOOL[numSamp];
+	if (_pVariant == SEL_PACKED)
+	{
+		try {
+			v = new C_BOOL[numVar];
+		} catch (...) {
+			delete[] s; throw;
+		}
+	}
+	// release the memory of bit vectors after unpacking
+	if (s)
+	{
+		unpack_bits(bitSample.data(), numSamp, s);
+		_pSample = s;
+		vector<C_UInt8>().swap(bitSample);
+	}
+	if (v)
+	{
+		unpack_bits(bitVariant.data(), numVar, v);
+		_pVariant = v;
+		vector<C_UInt8>().swap(bitVariant);
+	}
+}
+
+size_t TSelection::NextSelVariant(size_t start) const
+{
+	if (!_pVariant)  // all variants are selected
+		return (start < numVar) ? start : numVar;
+	if (_pVariant != SEL_PACKED)
+		throw ErrSeqArray("Internal error: the selection is not packed.");
+	return find_true_bit(bitVariant.data(), start, numVar);
+}
+
+// TVarMap
+
 static const char *ERR_DIM = "Invalid dimension of '%s'.";
 static const char *ERR_FILE_ROOT = "CFileInfo::FileRoot should be initialized.";
 
+TVarMap::TVarMap()
+{
+	Obj = NULL; ObjID = 0;
+	NDim = 0;
+	memset(Dim, 0, sizeof(Dim));
+	Func = NULL;
+	IsBit1 = false;
+}
+
+void TVarMap::Init(CFileInfo &file, const string &varnm, TFunction fc)
+{
+	Name = varnm;
+	get_obj(file, varnm);
+	NDim = GDS_Array_DimCnt(Obj);
+	if (NDim > 4)
+		throw ErrSeqArray(ERR_DIM, varnm.c_str());
+	GDS_Array_GetDim(Obj, Dim, 4);
+	Func = fc;
+}
+
+void TVarMap::InitWtIndex(CFileInfo &file, const string &varnm, TFunction fc)
+{
+	Name = varnm;
+	get_obj(file, varnm);
+	NDim = GDS_Array_DimCnt(Obj);
+	if (NDim > 4)
+		throw ErrSeqArray(ERR_DIM, varnm.c_str());
+	GDS_Array_GetDim(Obj, Dim, 4);
+	Func = fc;
+	// indexing if possible
+	string idx_name = GDS_PATH_PREFIX(varnm, '@');
+	PdAbstractArray N = file.GetObj(idx_name.c_str(), FALSE);
+	if (N)
+	{
+		Index.Init(N, idx_name.c_str());
+		GDS_Node_Unload(N);
+	} else
+		Index.InitOne(file._VariantNum);
+}
+
+void TVarMap::get_obj(CFileInfo &file, const string &varnm)
+{
+	PdGDSObj node;
+	int node_id;
+	GDS_Node_Load(NULL, -1, varnm.c_str(), file._File, &node, &node_id);
+	Obj = node; ObjID = node_id;
+	// set IsBool
+	char classname[32] = { 0 };
+	GDS_Node_GetClassName(Obj, classname, sizeof(classname));
+	IsBit1 = (strcmp(classname, "dBit1") == 0);
+}
+
+// CPositionCache
+
+/// the maximum number of positions in CPositionCache
+static const C_Int32 POS_CACHE_SIZE = 65536*2;
+
+CPositionCache::CPositionCache()
+{
+	_Node = NULL;
+	_NumVariant = _Start = _End = 0;
+}
+
+void CPositionCache::Reset(PdAbstractArray node, C_Int32 num_variant)
+{
+	_Node = node;
+	_NumVariant = num_variant;
+	_Start = _End = 0;
+	vector<C_Int32>().swap(_Buffer);
+	_MinMax.clear();
+}
+
+void CPositionCache::Read(C_Int32 start, C_Int32 len, const C_BOOL *sel,
+	C_Int32 *out)
+{
+	if (len <= 0) return;
+	if (len > POS_CACHE_SIZE)
+	{
+		// more than the cache size, slide the window forward over the selected
+		//     variants, so the GDS node is read forward and a gap is skipped
+		//     by seeking (no decompression of the unselected blocks)
+		for (; len > 0; len--, start++)
+			if (*sel++) *out++ = (*this)[start];
+	} else {
+		const C_Int32 *p = Positions(start, start + len);
+		for (; len > 0; len--, p++)
+			if (*sel++) *out++ = *p;
+	}
+}
+
+void CPositionCache::FindInRange(C_Int32 start, C_Int32 end, CRangeSet &rng,
+	const C_BOOL *sel, C_BOOL *flag)
+{
+	if ((start >= end) || (rng.Size() <= 0)) return;
+	// the ranges are sorted and not overlapping
+	const size_t nrng = rng.Size();
+	vector<int> rs(nrng), re(nrng);
+	rng.GetRanges(&rs[0], &re[0]);
+	while (start < end)
+	{
+		// the variants in [start, ed) are in the same chunk
+		const C_Int32 cst = (start / POS_CACHE_SIZE) * POS_CACHE_SIZE;
+		const C_Int32 ed = (end - cst > POS_CACHE_SIZE) ?
+			(cst + POS_CACHE_SIZE) : end;
+		// whether a range overlaps [minimum, maximum] of the variants
+		const TMinMax &mm = MinMax(start, ed);
+		vector<int>::const_iterator k =
+			std::lower_bound(re.begin(), re.end(), mm.Min);
+		bool flag_read = (k != re.end()) && (rs[k - re.begin()] <= mm.Max);
+		// whether there is a selected variant
+		if (flag_read && sel)
+			flag_read = (VEC_BOOL_FIND_TRUE(sel + start, sel + ed) < sel + ed);
+		if (flag_read)
+		{
+			const C_Int32 *p = Positions(start, ed);
+			if (mm.Sorted)
+			{
+				// positions in ascending order, move forward along the
+				//     positions and the ranges together (sorted and not
+				//     overlapping), the positions in each range are found
+				//     by binary search
+				const C_Int32 *pe = p + (ed - start), *pp = p;
+				for (size_t j=k-re.begin(); (j < nrng) && (pp < pe); j++)
+				{
+					pp = std::lower_bound(pp, pe, rs[j]);
+					const C_Int32 *q = std::upper_bound(pp, pe, re[j]);
+					for (C_Int32 i=start+(pp-p); pp < q; pp++, i++)
+						if (!sel || sel[i]) flag[i] = TRUE;
+				}
+			} else if (nrng == 1)
+			{
+				// only one range, optimized for this situation
+				const int st = rs[0], et = re[0];
+				for (C_Int32 i=start; i < ed; i++, p++)
+					if ((!sel || sel[i]) && (st <= *p) && (*p <= et))
+						flag[i] = TRUE;
+			} else {
+				for (C_Int32 i=start; i < ed; i++, p++)
+					if ((!sel || sel[i]) && rng.IsIncluded(*p))
+						flag[i] = TRUE;
+			}
+		}
+		start = ed;
+	}
+}
+
+void CPositionCache::Load(C_Int32 st, C_Int32 ed)
+{
+	if (!_Node)
+		throw ErrSeqArray("CPositionCache should be initialized.");
+	if ((st < 0) || (st >= ed) || (ed > _NumVariant) ||
+			(ed - st > POS_CACHE_SIZE))
+		throw ErrSeqArray("Invalid variant index in reading positions.");
+	// the new window is [st, new_end): read ahead up to the cache size if the
+	//     variants are accessed forward, otherwise (e.g., a random access)
+	//     only read the requested positions
+	C_Int32 new_end = ed;
+	if ((_Start < _End) && (_Start <= st) && (st - _End <= POS_CACHE_SIZE))
+	{
+		new_end = (_NumVariant - st > POS_CACHE_SIZE) ?
+			(st + POS_CACHE_SIZE) : _NumVariant;
+	}
+	if (_Buffer.empty())
+	{
+		_Buffer.resize((_NumVariant > POS_CACHE_SIZE) ?
+			POS_CACHE_SIZE : _NumVariant);
+	}
+	// keep the cached positions from 'st', so that the node is read forward
+	C_Int32 keep = 0;
+	if ((_Start <= st) && (st < _End))
+	{
+		keep = _End - st;
+		memmove(&_Buffer[0], &_Buffer[st - _Start], sizeof(C_Int32)*keep);
+	}
+	_Start = _End = 0;  // invalid in case of a failure in reading
+	C_Int32 rd_st = st + keep, rd_len = new_end - rd_st;
+	if (rd_len > 0)
+		GDS_Array_ReadData(_Node, &rd_st, &rd_len, &_Buffer[keep], svInt32);
+	_Start = st; _End = new_end;
+}
+
+const C_Int32 *CPositionCache::Positions(C_Int32 st, C_Int32 ed)
+{
+	if ((st < _Start) || (ed > _End))
+		Load(st, ed);
+	return &_Buffer[st - _Start];
+}
+
+const CPositionCache::TMinMax &CPositionCache::MinMax(C_Int32 st, C_Int32 ed)
+{
+	TMinMax &v = _MinMax[st];  // End = 0 if it is new
+	if (v.End != ed)
+	{
+		v.End = 0;  // invalid in case of a failure in reading
+		const C_Int32 *p = Positions(st, ed);
+		C_Int32 v1 = p[0], v2 = p[0];
+		bool sorted = true;
+		for (C_Int32 i=1, n=ed-st; i < n; i++)
+		{
+			if (p[i] < v1) v1 = p[i];
+			if (p[i] > v2) v2 = p[i];
+			if (p[i] < p[i-1]) sorted = false;
+		}
+		v.Min = v1; v.Max = v2; v.Sorted = sorted; v.End = ed;
+	}
+	return v;
+}
+
+
+// CFileInfo
+
 CFileInfo::CFileInfo(PdGDSFolder root)
 {
-	_Root = NULL;
+	_File = NULL; _Root = NULL;
+	_SelList = NULL;
 	_SampleNum = _VariantNum = 0;
 	ResetRoot(root);
 }
 
 CFileInfo::~CFileInfo()
 {
-	_Root = NULL;
+	_File = NULL; _Root = NULL;
 	_SampleNum = _VariantNum = 0;
+	clear_selection();
+}
+
+void CFileInfo::clear_selection()
+{
+	for (TSelection *p=_SelList; p != NULL; )
+	{
+		TSelection *n = p;
+		p = p->Link;
+		delete n;
+	}
+	_SelList = NULL;
 }
 
 void CFileInfo::ResetRoot(PdGDSFolder root)
@@ -500,10 +1138,11 @@ void CFileInfo::ResetRoot(PdGDSFolder root)
 	if (_Root != root)
 	{
 		// initialize
+		_File = GDS_Node_File(root);
 		_Root = root;
-		SelList.clear();
 		_Chrom.Clear();
-		_Position.clear();
+		_PosCache.Reset(NULL, 0);
+		clear_selection();
 
 		// sample.id
 		PdAbstractArray Node = GDS_Node_Path(root, "sample.id", TRUE);
@@ -530,7 +1169,11 @@ void CFileInfo::ResetRoot(PdGDSFolder root)
 				GDS_Array_GetDim(Node, DLen, 3);
 				_Ploidy = DLen[2];
 			}
-		}
+		} else
+			_Ploidy = 2;
+
+		// initialize selection
+		_SelList = new TSelection(*this);
 	}
 }
 
@@ -538,16 +1181,39 @@ TSelection &CFileInfo::Selection()
 {
 	if (!_Root)
 		throw ErrSeqArray(ERR_FILE_ROOT);
-	if (SelList.empty())
-		SelList.push_back(TSelection());
+	return *_SelList;
+}
 
-	TSelection &s = SelList.back();
-	if (s.Sample.empty())
-		s.Sample.resize(_SampleNum, TRUE);
-	if (s.Variant.empty())
-		s.Variant.resize(_VariantNum, TRUE);
+TSelection &CFileInfo::Push_Selection(bool init_samp, bool init_var)
+{
+	// all samples and variants are selected in the new selection
+	TSelection *n = new TSelection(*this);
+	try {
+		// copy the current selection unless it is NULL (all selected)
+		if (init_samp && _SelList->_pSample)
+			memcpy(n->pSample(), _SelList->_pSample, _SampleNum);
+		if (init_var && _SelList->_pVariant)
+			memcpy(n->pVariant(), _SelList->_pVariant, _VariantNum);
+		// pack the current selection into bit vectors to save memory, since
+		// it is not used until popped back
+		_SelList->Pack();
+	} catch (...) {
+		delete n; throw;
+	}
+	n->Link = _SelList;
+	_SelList = n;
+	return *n;
+}
 
-	return s;
+void CFileInfo::Pop_Selection()
+{
+	if (_SelList==NULL || _SelList->Link==NULL)
+		throw ErrSeqArray("No filter can be pop up.");
+	TSelection *n = _SelList;
+	// unpack the previous selection before it becomes the current one
+	n->Link->Unpack();
+	_SelList = n->Link;
+	delete n;
 }
 
 CChromIndex &CFileInfo::Chromosome()
@@ -559,46 +1225,48 @@ CChromIndex &CFileInfo::Chromosome()
 	return _Chrom;
 }
 
-vector<C_Int32> &CFileInfo::Position()
+void CFileInfo::ResetChromosome()
 {
 	if (!_Root)
 		throw ErrSeqArray(ERR_FILE_ROOT);
-	if (_Position.empty())
-	{
-		PdAbstractArray N = GetObj("position", TRUE);
-		// check
-		if ((GDS_Array_DimCnt(N) != 1) ||
-				(GDS_Array_GetTotalCount(N) != _VariantNum))
-			throw ErrSeqArray(ERR_DIM, "position");
-		// read
-		_Position.resize(_VariantNum);
-		GDS_Array_ReadData(N, NULL, NULL, &_Position[0], svInt32);
-	}
-	return _Position;
+	_Chrom.Clear();
+}
+
+void CFileInfo::ResetPosition()
+{
+	if (!_Root)
+		throw ErrSeqArray(ERR_FILE_ROOT);
+	_PosCache.Reset(NULL, 0);
+}
+
+PdAbstractArray CFileInfo::PositionObj()
+{
+	PdAbstractArray N = GetObj("position", TRUE);
+	if ((GDS_Array_DimCnt(N) != 1) ||
+			(GDS_Array_GetTotalCount(N) != _VariantNum))
+		throw ErrSeqArray(ERR_DIM, "position");
+	return N;
+}
+
+CPositionCache &CFileInfo::PositionCache()
+{
+	// find the node each time, and reset the cache if the node is replaced
+	PdAbstractArray N = PositionObj();
+	if (N != _PosCache.Node())
+		_PosCache.Reset(N, _VariantNum);
+	return _PosCache;
 }
 
 CGenoIndex &CFileInfo::GenoIndex()
 {
 	if (_GenoIndex.Empty())
 	{
-		PdAbstractArray I = GetObj("genotype/@data", TRUE);
-		_GenoIndex.Init(I);
+		const char *varname = "genotype/@data";
+		PdAbstractArray N = GDS_Node_Path(_Root, varname, TRUE);
+		_GenoIndex.Init(N, varname);
+		GDS_Node_Unload(N);
 	}
 	return _GenoIndex;
-}
-
-CIndex &CFileInfo::VarIndex(const string &varname)
-{
-	CIndex &I = _VarIndex[varname];
-	if (I.Empty())
-	{
-		PdAbstractArray N = GDS_Node_Path(_Root, varname.c_str(), FALSE);
-		if (N == NULL)
-			I.InitOne(_VariantNum);
-		else
-			I.Init(N);
-	}
-	return I;
 }
 
 PdAbstractArray CFileInfo::GetObj(const char *name, C_BOOL MustExist)
@@ -610,14 +1278,16 @@ PdAbstractArray CFileInfo::GetObj(const char *name, C_BOOL MustExist)
 
 int CFileInfo::SampleSelNum()
 {
-	TSelection &sel = Selection();
-	return vec_i8_cnt_nonzero((C_Int8*)&sel.Sample[0], _SampleNum);
+	TSelection &s = Selection();
+	if (!s._pSample) return _SampleNum;  // all samples are selected
+	return vec_i8_cnt_nonzero((C_Int8*)s._pSample, _SampleNum);
 }
 
 int CFileInfo::VariantSelNum()
 {
-	TSelection &sel = Selection();
-	return vec_i8_cnt_nonzero((C_Int8*)&sel.Variant[0], _VariantNum);
+	TSelection &s = Selection();
+	s.GetStructVariant();
+	return s.varTrueNum;
 }
 
 
@@ -627,17 +1297,20 @@ int CFileInfo::VariantSelNum()
 std::map<int, CFileInfo> COREARRAY_DLL_LOCAL GDSFile_ID_Info;
 
 /// get the associated CFileInfo
-COREARRAY_DLL_LOCAL CFileInfo &GetFileInfo(int file_id)
+COREARRAY_DLL_LOCAL CFileInfo &GetFileInfo(SEXP gdsfile)
 {
-	if (file_id < 0)
-		throw ErrSeqArray("Invalid gdsfile object.");
+	// gdsfile is the file ID of pycorearray.gdsfile in Python
+	if (Rf_isNull(gdsfile))
+		throw ErrSeqArray("Invalid gds object.");
 
-	PdGDSFolder root = GDS_ID2FileRoot(file_id);
-	map<int, CFileInfo>::iterator p = GDSFile_ID_Info.find(file_id);
+	int id = Rf_asInteger(gdsfile);
+	PdGDSFolder root = GDS_ID2FileRoot(id);
+
+	map<int, CFileInfo>::iterator p = GDSFile_ID_Info.find(id);
 	if (p == GDSFile_ID_Info.end())
 	{
-		GDSFile_ID_Info[file_id].ResetRoot(root);
-		p = GDSFile_ID_Info.find(file_id);
+		GDSFile_ID_Info[id].ResetRoot(root);
+		p = GDSFile_ID_Info.find(id);
 	} else {
 		if (p->second.Root() != root)
 			p->second.ResetRoot(root);
@@ -662,7 +1335,7 @@ static C_BOOL ArrayTRUEs[64] = {
 CVarApply::CVarApply()
 {
 	fVarType = ctNone;
-	MarginalSize = 0;
+	MarginalStart = MarginalEnd = 0;
 	MarginalSelect = NULL;
 	Node = NULL;
 	Position = 0;
@@ -673,20 +1346,16 @@ CVarApply::~CVarApply()
 
 void CVarApply::Reset()
 {
-	Position = 0;
-	if (MarginalSize > 0)
-		if (!MarginalSelect[0]) Next();
+	Position = MarginalStart;
+	if ((MarginalEnd - MarginalStart) > 0)
+		if (!MarginalSelect[MarginalStart]) Next();
 }
 
 bool CVarApply::Next()
 {
-	C_BOOL *p = MarginalSelect + Position;
-	while (Position < MarginalSize)
-	{
-		Position ++;
-		if (*(++p)) break;
-	}
-	return (Position < MarginalSize);
+	const C_BOOL *p = MarginalSelect;
+	Position = VEC_BOOL_FIND_TRUE(p+Position+1, p+MarginalEnd) - p;
+	return (Position < MarginalEnd);
 }
 
 C_BOOL *CVarApply::NeedTRUEs(size_t size)
@@ -703,20 +1372,20 @@ C_BOOL *CVarApply::NeedTRUEs(size_t size)
 
 
 CApply_Variant::CApply_Variant(): CVarApply()
-{
-	VarNode = NULL;
-}
+{ }
 
 CApply_Variant::CApply_Variant(CFileInfo &File): CVarApply()
 {
-	MarginalSize = File.VariantNum();
-	MarginalSelect = File.Selection().pVariant();
-	VarNode = NULL;
+	InitMarginal(File);
 }
 
-CApply_Variant::~CApply_Variant()
+void CApply_Variant::InitMarginal(CFileInfo &File)
 {
-	if (VarNode) Py_DECREF(VarNode);
+	TSelection &Sel = File.Selection();
+	Sel.GetStructVariant();
+	MarginalStart = Sel.varStart;
+	MarginalEnd = Sel.varEnd;
+	MarginalSelect = Sel.pVariant();
 }
 
 
@@ -748,41 +1417,41 @@ bool CVarApplyList::CallNext()
 // ===========================================================
 
 static const int PROGRESS_BAR_CHAR_NUM = 50;
-static const int PROGRESS_LINE_NUM = 100000;
+static const int PROGRESS_LINE_NUM = 10000;
+static const int PROGRESS_INTERVAL_SECOND = 10;
 
 static const double S_MIN  =  60;
 static const double S_HOUR =  60 * S_MIN;
 static const double S_DAY  =  24 * S_HOUR;
 static const double S_YEAR = 365 * S_DAY;
 
-static const char *time_str(double s)
+COREARRAY_DLL_LOCAL const char *time_str(double s)
 {
-	if (GDS_Mach_Finite(s))
+	if (R_FINITE(s))
 	{
 		static char buffer[64];
 		if (s < S_MIN)
-			sprintf(buffer, "%.0fs", s);
+			snprintf(buffer, sizeof(buffer), "%.0fs", s);
 		else if (s < S_HOUR)
-			sprintf(buffer, "%.1fm", s/S_MIN);
+			snprintf(buffer, sizeof(buffer), "%.1fm", s/S_MIN);
 		else if (s < S_DAY)
-			sprintf(buffer, "%.1fh", s/S_HOUR);
+			snprintf(buffer, sizeof(buffer), "%.1fh", s/S_HOUR);
 		else if (s < S_YEAR)
-			sprintf(buffer, "%.1fd", s/S_DAY);
+			snprintf(buffer, sizeof(buffer), "%.1fd", s/S_DAY);
 		else
-			sprintf(buffer, "%.1f years", s/S_YEAR);
+			snprintf(buffer, sizeof(buffer), "%.1f years", s/S_YEAR);
 		return buffer;
 	} else
 		return "---";
 }
 
 
-CProgress::CProgress(C_Int64 start, C_Int64 count, FILE *conn, bool newline)
+CProgress::CProgress(C_Int64 count, SEXP Rconn, bool verbose)
 {
-	TotalCount = count;
-	Counter = (start >= 0) ? start : 0;
+	vTotalCount = count;
+	vCounter = 0;
 	double percent;
-	File = conn;
-	NewLine = newline;
+	Verbose = verbose;
 
 	if (count > 0)
 	{
@@ -791,8 +1460,8 @@ CProgress::CProgress(C_Int64 start, C_Int64 count, FILE *conn, bool newline)
 		if (n < 1) n = 1;
 		_start = _step = (double)count / n;
 		_hit = (C_Int64)(_start);
-		if (Counter > count) Counter = count;
-		percent = (double)Counter / count;
+		if (vCounter > count) vCounter = count;
+		percent = (double)vCounter / count;
 	} else {
 		_start = _step = 0;
 		_hit = PROGRESS_LINE_NUM;
@@ -800,143 +1469,144 @@ CProgress::CProgress(C_Int64 start, C_Int64 count, FILE *conn, bool newline)
 	}
 
 	time_t s; time(&s);
-	_start_time = s;
+	_start_time = _last_time = s;
 	_timer.reserve(128);
 	_timer.push_back(pair<double, time_t>(percent, s));
 
 	ShowProgress();
 }
 
-CProgress::~CProgress()
-{ }
+CProgress::~CProgress() { }
 
-void CProgress::Forward()
+void CProgress::Forward(C_Int64 Inc)
 {
-	Counter ++;
-	if (Counter >= _hit)
+	vCounter += Inc;
+	if (vTotalCount > 0 && vCounter > vTotalCount)
+		vCounter = vTotalCount;
+	if (vCounter >= _hit)
 	{
-		if (TotalCount > 0)
+		if (vTotalCount > 0)
 		{
-			_start += _step;
-			_hit = (C_Int64)(_start);
-			if (_hit > TotalCount) _hit = TotalCount;
+			while (_hit <= vCounter)
+			{
+				_start += _step;
+				_hit = (C_Int64)(_start);
+			}
+			if (_hit > vTotalCount) _hit = vTotalCount;
 		} else {
-			_hit += PROGRESS_LINE_NUM;
+			while (_hit <= vCounter) _hit += PROGRESS_LINE_NUM;
 		}
 		ShowProgress();
 	}
 }
 
+static bool file_exists(const string &fname)
+{
+	struct stat sb;
+	return (stat(fname.c_str(), &sb) == 0);
+}
+
+static bool if_show_idx_cnt(int &idx, int &cnt)
+{
+	if (R_Block_Count > 0)
+	{
+		idx = R_Block_Index;
+		cnt = R_Block_Count;
+	} else if (R_Process_Count && R_Process_Index && (*R_Process_Count>0))
+	{
+		idx = *R_Process_Index;
+		cnt = *R_Process_Count;
+	} else
+		return false;
+	return true;
+}
+
 void CProgress::ShowProgress()
 {
-	if (File)
+	if (!Verbose) return;  // no output
+	if (vTotalCount > 0)
 	{
-		if (TotalCount > 0)
-		{
-			char bar[PROGRESS_BAR_CHAR_NUM + 1];
-			double p = (double)Counter / TotalCount;
-			int n = (int)round(p * PROGRESS_BAR_CHAR_NUM);
-			memset(bar, '.', sizeof(bar));
-			memset(bar, '=', n);
-			if ((Counter > 0) && (n < PROGRESS_BAR_CHAR_NUM))
-				bar[n] = '>';
-			bar[PROGRESS_BAR_CHAR_NUM] = 0;
-
-			// ETC: estimated time to complete
-			n = (int)_timer.size() - 20;  // 20% as a sliding window size
-			if (n < 0) n = 0;
-			time_t now; time(&now);
-			_timer.push_back(pair<double, time_t>(p, now));
-
-			// in seconds
-			double s = difftime(now, _timer[n].second);
-			double diff = p - _timer[n].first;
-			if (diff > 0)
-				s = s / diff * (1 - p);
-			else
-				s = NaN;
-			p *= 100;
-
-			// show
-			if (NewLine)
-			{
-				fprintf(File, "[%s] %2.0f%%, ETC: %s\n", bar, p, time_str(s));
-			} else {
-				fprintf(File, "\r[%s] %2.0f%%, ETC: %s    ", bar, p, time_str(s));
-				if (Counter >= TotalCount) fprintf(File, "\n");
-			}
-		} else {
-			int n = Counter / PROGRESS_LINE_NUM;
-			string s(n, '.');
-			if (NewLine)
-			{
-				if (Counter > 0)
-					fprintf(File, "[:%s (%lldk lines)]\n", s.c_str(), Counter/1000);
-				else
-					fprintf(File, "[: (0 line)]\n");
-			} else {
-				if (Counter > 0)
-					fprintf(File, "\r[:%s (%lldk lines)]", s.c_str(), Counter/1000);
-				else
-					fprintf(File, "\r[: (0 line)]");
-			}
-		}
-		fflush(File);
-	}
-}
-
-
-CProgressStdOut::CProgressStdOut(C_Int64 count, bool verbose):
-	CProgress(0, count, NULL, false)
-{
-	if (count < 0)
-		throw ErrSeqArray("%s, 'count' should be greater than zero.", __func__);
-	_last_time = _timer.back().second;
-	Verbose = verbose;
-	ShowProgress();
-}
-
-void CProgressStdOut::ShowProgress()
-{
-	if (Verbose && (TotalCount > 0))
-	{
+		// progress bar to be displayed
 		char bar[PROGRESS_BAR_CHAR_NUM + 1];
-		double p = (double)Counter / TotalCount;
-		int n = (int)round(p * PROGRESS_BAR_CHAR_NUM);
-		memset(bar, '.', sizeof(bar));
-		memset(bar, '=', n);
-		if ((Counter > 0) && (n < PROGRESS_BAR_CHAR_NUM))
-			bar[n] = '>';
+		memset(bar, '.', PROGRESS_BAR_CHAR_NUM);
 		bar[PROGRESS_BAR_CHAR_NUM] = 0;
+		double p = (double)vCounter / vTotalCount;
+		int n = (int)round(p * PROGRESS_BAR_CHAR_NUM);
+		memset(bar, '=', n);
+		if ((vCounter > 0) && (n < PROGRESS_BAR_CHAR_NUM)) bar[n] = '>';
 
 		// ETC: estimated time to complete
-		n = (int)_timer.size() - 20;  // 20% as a sliding window size
+		n = (int)_timer.size() - 20;  // ~20% as a sliding window size
 		if (n < 0) n = 0;
 		time_t now; time(&now);
 		_timer.push_back(pair<double, time_t>(p, now));
-
 		// in seconds
-		double interval = difftime(now, _last_time);
 		double s = difftime(now, _timer[n].second);
 		double diff = p - _timer[n].first;
 		if (diff > 0)
 			s = s / diff * (1 - p);
 		else
-			s = NaN;
+			s = R_NaN;
 		p *= 100;
+		// if completed
+		if (vCounter >= vTotalCount) s = difftime(now, _start_time);
 
-		// show
-		if (Counter >= TotalCount)
+		// output to stdout
+		if (Verbose)
 		{
-			s = difftime(_last_time, _start_time);
-			printf("\r[%s] 100%%, completed in %s\n", bar, time_str(s));
-		} else if ((interval >= 5) || (Counter <= 0))
-		{
-			_last_time = now;
-			printf("\r[%s] %2.0f%%, ETC: %s    ", bar, p, time_str(s));
+			// check whether display based on the status files
+			if (R_Process_Count && (*R_Process_Count > 1) &&
+				R_Process_Index && (*R_Process_Index > 1) &&
+				(vCounter < vTotalCount))
+			{
+				if ((int)R_Process_StatusFName.size() < *R_Process_Count) return;
+				const int idx = (*R_Process_Index) - 1;
+				for (int i=0; i < idx; i++)
+					if (file_exists(R_Process_StatusFName[i])) return;
+			}
+			// display
+			char buf[512];
+			if (vCounter >= vTotalCount)
+			{
+				int n = snprintf(buf, sizeof(buf),
+					"\r[%s] %2.0f%%, used %s", bar, p, time_str(s));
+				int i, m;
+				if (if_show_idx_cnt(i, m))
+					snprintf(buf+n, sizeof(buf)-n, " (%d/%d)", i, m);
+				if (R_Process_Count && *R_Process_Count>0)
+					Rprintf("%s    ", buf);
+				else
+					Rprintf("%s    \n", buf);
+			} else {
+				double interval = difftime(now, _last_time);  // in seconds
+				if ((vCounter <= 0) || (interval >= PROGRESS_INTERVAL_SECOND))
+				{
+					_last_time = now;
+					int n = snprintf(buf, sizeof(buf),
+						"\r[%s] %2.0f%%, ETC: %s", bar, p, time_str(s));
+					int i, m;
+					if (if_show_idx_cnt(i, m))
+						n += snprintf(buf+n, sizeof(buf)-n, " (%d/%d)", i, m);
+					Rprintf("%s    ", buf);
+				}
+			}
 		}
 	}
 }
+
+
+
+// ===========================================================
+// Pre-defined objects
+// ===========================================================
+
+int* R_Process_Index = NULL;  // the index of child process
+int* R_Process_Count = NULL;  // the number of child processes
+int* R_Process_Block_Index = NULL;  // the block index in the children process
+int* R_Process_Block_Count = NULL;  // the # of blocks in children processes
+vector<string> R_Process_StatusFName;  // list of file names for child processes
+int R_Block_Index = 0;  // the index of block being used currently
+int R_Block_Count = 0;  // the number of blocks, 0 when it is not used
 
 
 
@@ -946,6 +1616,64 @@ void CProgressStdOut::ShowProgress()
 
 // the buffer of ArrayTRUEs
 static vector<C_BOOL> TrueBuffer;
+
+COREARRAY_DLL_LOCAL size_t RLength(SEXP val)
+{
+	return (!Rf_isNull(val)) ? XLENGTH(val) : 0;
+}
+
+
+COREARRAY_DLL_LOCAL SEXP RGetListElement(SEXP list, const char *name)
+{
+	// a named list in R is a dict in Python
+	SEXP elmt = R_NilValue;
+	if (list.get() && PyDict_Check(list.get()))
+	{
+		PyObject *v = PyDict_GetItemString(list.get(), name);
+		if (v) elmt = SEXP::borrow(v);
+	}
+	return elmt;
+}
+
+
+/// Allocate a NumPy array given by SVType
+COREARRAY_DLL_LOCAL SEXP RObject_GDS(PdAbstractArray Node, size_t n,
+	int &nProtected, bool bit1_is_logical)
+{
+	SEXP ans = R_NilValue;
+	C_SVType SVType = GDS_Array_GetSVType(Node);
+
+	if (COREARRAY_SV_INTEGER(SVType))
+	{
+		char classname[128];
+		GDS_Node_GetClassName(Node, classname, sizeof(classname));
+		if (strcmp(classname, "dBit1") == 0)
+		{
+			if (bit1_is_logical)
+				PROTECT(ans = NEW_LOGICAL(n));
+			else
+				PROTECT(ans = NEW_INTEGER(n));
+		} else if (GDS_R_Is_Logical(Node))
+		{
+			PROTECT(ans = NEW_LOGICAL(n));
+		} else {
+			// a factor is an array of integers in Python
+			PROTECT(ans = NEW_INTEGER(n));
+		}
+		nProtected ++;
+	} else if (COREARRAY_SV_FLOAT(SVType))
+	{
+		PROTECT(ans = NEW_NUMERIC(n));
+		nProtected ++;
+	} else if (COREARRAY_SV_STRING(SVType))
+	{
+		PROTECT(ans = NEW_CHARACTER(n));
+		nProtected ++;
+	}
+
+	return ans;
+}
+
 
 COREARRAY_DLL_LOCAL C_BOOL *NeedArrayTRUEs(size_t len)
 {
@@ -1072,7 +1800,7 @@ COREARRAY_DLL_LOCAL void GDS_PATH_PREFIX_CHECK(const char *path)
 	{
 		if ((*path == '~') || (*path == '@'))
 		{
-			throw PySeqArray::ErrSeqArray(
+			throw SeqArray::ErrSeqArray(
 				"the variable name contains an invalid prefix '%c'.",
 				*path);
 		}
@@ -1115,245 +1843,6 @@ COREARRAY_DLL_LOCAL string GDS_PATH_PREFIX(const string &path, char prefix)
 		s.insert(s.begin(), prefix);
 
 	return s;
-}
-
-
-
-// ===========================================================
-// Import the NumPy Package
-// ===========================================================
-
-// import numpy functions
-#if (PY_MAJOR_VERSION >= 3)
-static PyObject* _init_() { import_array(); return Py_None; }
-#else
-static void _init_() { import_array(); }
-#endif
-
-COREARRAY_DLL_LOCAL bool numpy_init()
-{
-#if (PY_MAJOR_VERSION >= 3)
-	if (_init_() == NUMPY_IMPORT_ARRAY_RETVAL) return false;
-#else
-	_init_();
-#endif
-	return true;
-}
-
-
-static const char *err_new_array = "Fails to allocate a new numpy array object.";
-
-static PyObject* new_array(size_t n, NPY_TYPES type)
-{
-	npy_intp dims[1] = { (npy_intp)n };
-	PyObject *rv = PyArray_SimpleNew(1, dims, type);
-	if (rv == NULL) throw ErrSeqArray(err_new_array);
-	return rv;
-}
-
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_bool(size_t n)
-{
-	return new_array(n, NPY_BOOL);
-}
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_uint8(size_t n)
-{
-	return new_array(n, NPY_UINT8);
-}
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_uint8_mat(size_t n1, size_t n2)
-{
-	npy_intp dims[2] = { (npy_intp)n1, (npy_intp)n2 };
-	PyObject *rv = PyArray_SimpleNew(2, dims, NPY_UINT8);
-	if (rv == NULL) throw ErrSeqArray(err_new_array);
-	return rv;
-}
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_uint8_dim3(size_t n1, size_t n2, size_t n3)
-{
-	npy_intp dims[3] = { (npy_intp)n1, (npy_intp)n2, (npy_intp)n3 };
-	PyObject *rv = PyArray_SimpleNew(3, dims, NPY_UINT8);
-	if (rv == NULL) throw ErrSeqArray(err_new_array);
-	return rv;
-}
-
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_int32(size_t n)
-{
-	return new_array(n, NPY_INT32);
-}
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_int32_mat(size_t n1, size_t n2)
-{
-	npy_intp dims[2] = { (npy_intp)n1, (npy_intp)n2 };
-	PyObject *rv = PyArray_SimpleNew(2, dims, NPY_INT32);
-	if (rv == NULL) throw ErrSeqArray(err_new_array);
-	return rv;
-}
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_int32_dim3(size_t n1, size_t n2, size_t n3)
-{
-	npy_intp dims[3] = { (npy_intp)n1, (npy_intp)n2, (npy_intp)n3 };
-	PyObject *rv = PyArray_SimpleNew(3, dims, NPY_INT32);
-	if (rv == NULL) throw ErrSeqArray(err_new_array);
-	return rv;
-}
-
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_string(size_t n)
-{
-	return new_array(n, NPY_OBJECT);
-}
-
-
-COREARRAY_DLL_LOCAL PyObject* numpy_new_list(size_t n)
-{
-	return new_array(n, NPY_OBJECT);
-}
-
-
-COREARRAY_DLL_LOCAL bool numpy_is_array(PyObject *obj)
-{
-	return PyArray_Check(obj) != 0;
-}
-
-COREARRAY_DLL_LOCAL bool numpy_is_array_or_list(PyObject *obj)
-{
-	return PyList_Check(obj) || PyArray_Check(obj);
-}
-
-COREARRAY_DLL_LOCAL bool numpy_is_array_int(PyObject *obj)
-{
-	if (PyArray_Check(obj))
-	{
-		int i = PyArray_TYPE(obj);
-		return (i==NPY_INT8 || i==NPY_UINT8 || i==NPY_INT16 || i==NPY_UINT16 ||
-			i==NPY_INT32 || i==NPY_UINT32 || i==NPY_INT64 || i==NPY_UINT64);
-	} else
-		return false;
-}
-
-COREARRAY_DLL_LOCAL bool numpy_is_bool(PyObject *obj)
-{
-	return (PyArray_Check(obj) != 0) && (PyArray_TYPE(obj) == NPY_BOOL);
-}
-
-COREARRAY_DLL_LOCAL bool numpy_is_uint8(PyObject *obj)
-{
-	return (PyArray_Check(obj) != 0) && (PyArray_TYPE(obj) == NPY_UINT8);
-}
-
-COREARRAY_DLL_LOCAL bool numpy_is_int(PyObject *obj)
-{
-	if (PyArray_Check(obj) != 0)
-	{
-		int np = PyArray_TYPE(obj);
-		return (np==NPY_INT8) || (np==NPY_UINT8) || (np==NPY_INT16) ||
-			(np==NPY_UINT16) || (np==NPY_INT32) || (np==NPY_UINT32) ||
-			(np==NPY_INT64) || (np==NPY_UINT64);
-	} else
-		return false;
-}
-
-COREARRAY_DLL_LOCAL bool numpy_is_string(PyObject *obj)
-{
-	return (PyArray_Check(obj) != 0) && (PyArray_TYPE(obj) == NPY_OBJECT);
-}
-
-
-COREARRAY_DLL_LOCAL size_t numpy_size(PyObject *obj)
-{
-	return PyArray_SIZE(obj);
-}
-
-COREARRAY_DLL_LOCAL void* numpy_getptr(PyObject *obj)
-{
-	if (obj)
-		return PyArray_DATA(obj);
-	else
-		return NULL;
-}
-
-COREARRAY_DLL_LOCAL void numpy_setval(PyObject *obj, void *ptr, PyObject *val)
-{
-	PyArray_SETITEM(obj, ptr, val);
-}
-
-
-COREARRAY_DLL_LOCAL void numpy_to_int32(PyObject *obj, vector<int> &out)
-{
-	if (PyArray_Check(obj))
-	{
-		void *ptr = PyArray_DATA(obj);
-		size_t n = PyArray_SIZE(obj);
-		out.resize(n);
-		int *p = &out[0];
-		switch (PyArray_TYPE(obj))
-		{
-		case NPY_INT8:
-			for (C_Int8 *s=(C_Int8*)ptr; n > 0; n--) *p++ = *s++;
-			return;
-		case NPY_UINT8:
-			for (C_UInt8 *s=(C_UInt8*)ptr; n > 0; n--) *p++ = *s++;
-			return;
-		case NPY_INT16:
-			for (C_Int16 *s=(C_Int16*)ptr; n > 0; n--) *p++ = *s++;
-			return;
-		case NPY_UINT16:
-			for (C_UInt16 *s=(C_UInt16*)ptr; n > 0; n--) *p++ = *s++;
-			return;
-		case NPY_INT32:
-			for (C_Int32 *s=(C_Int32*)ptr; n > 0; n--) *p++ = *s++;
-			return;
-		case NPY_UINT32:
-			for (C_UInt32 *s=(C_UInt32*)ptr; n > 0; n--) *p++ = *s++;
-			return;
-		case NPY_INT64:
-			for (C_Int64 *s=(C_Int64*)ptr; n > 0; n--) *p++ = *s++;
-			return;
-		case NPY_UINT64:
-			for (C_UInt64 *s=(C_UInt64*)ptr; n > 0; n--) *p++ = *s++;
-			return;
-		}
-	}
-	throw ErrSeqArray("Fails to convert a numpty object to an integer vector.");
-}
-
-COREARRAY_DLL_LOCAL void numpy_to_string(PyObject *obj, vector<string> &out)
-{
-	if (PYSTR_IS(obj))
-	{
-		out.resize(1);
-		out[0] = PYSTR_CHAR(obj);
-	} else if (PyArray_Check(obj))
-	{
-		PyObject **p = (PyObject**)PyArray_DATA(obj);
-		size_t n = PyArray_SIZE(obj);
-		out.resize(n);
-		for (size_t i=0; i < n; i++)
-		{
-		#if (PY_MAJOR_VERSION >= 3)
-			out[i] = PyUnicode_AsUTF8(*p++);
-		#else
-			out[i] = PyString_AsString(*p++);
-		#endif
-		}
-	} else if (PyList_Check(obj))
-	{
-		size_t n = PyList_Size(obj);
-		out.resize(n);
-		for(size_t i=0; i < n; i++)
-		{
-			PyObject *p = PyList_GetItem(obj, i);
-		#if (PY_MAJOR_VERSION >= 3)
-			out[i] = PyUnicode_AsUTF8(p);
-		#else
-			out[i] = PyString_AsString(p);
-		#endif
-		}
-	} else
-		throw ErrSeqArray("Fails to convert a list or a numpty object to a string vector.");
 }
 
 }
